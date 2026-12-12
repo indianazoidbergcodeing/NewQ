@@ -147,7 +147,7 @@ compositions, watched media folders, PosiStageNet, HTML layer.
 | 0.47 (released 10 Dec) | **Fonts and styled text**: installed fonts or a show's font file (travels as media), styled words, outline, spacing and a box. |
 | 0.48 (released 10 Dec) | **Blend modes and masks**: nine blend modes, shape masks with a soft edge, mask pictures, track mattes. |
 | 0.49 (released 11 Dec) | **Content variants**: named sets of choices (Language: English, French), a file or words per choice on a cue, switched from the top bar, a Set variant control cue, OSC and the web remote; a playing cue keeps what it started with (`show-and-engine.md`, "Content variants"). Tried on one computer and in `World` only. |
-| paused | **Audio slices and level envelopes**: built and once reviewed; the review's fixes are half done on branch `worktree-agent-a70e56208bcdf1756` (worktree `.claude/worktrees/agent-a70e56208bcdf1756`, last commit "review fixes in progress"). The rulings: an envelope stays on the old playback path; a devamp acts on the slice playing now. |
+| 0.50 (released 12 Dec) | **Audio slices and level envelopes**: slice markers on a sound or video cue's waveform (once, counted, or vamp until devamped), devamp at the end of the pass worked out at its due shared time on every computer, a drawn level envelope, the waveform editor, QLab 5's slice OSC keys (`network.md`, `media-and-streams.md`). Four rounds of review. Tried with the simulated sound card and real FFmpeg decoding only; not on a show's own sound card, nor with Hap, keyframed speed or timeline run-outs on real hardware. |
 | later | the rest of the ranked list. |
 
 Paused after 0.43 at the owner's word (7 Dec). Next, in order: the inspector in tabs with cue
