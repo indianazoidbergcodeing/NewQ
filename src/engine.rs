@@ -6644,6 +6644,7 @@ impl Engine {
     }
 
     /// How many cues have played (`has_played`).
+    #[cfg(test)]
     pub fn played_count(&self) -> usize {
         self.played.len()
     }
