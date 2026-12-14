@@ -1354,8 +1354,77 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         Ok(json!(false))
     );
     assert!(answer_of(&show, &mut e, "/cue/1/isChildFlagged", vec![]).is_err());
-    // In Show mode the show isn't edited, from outside either.
+    // In Show mode too (they run the show: QLab lets a remote arm, and a
+    // stage manager flags during a run).
     st.show_mode = true;
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[
+            ("/cue/1/flagged", vec![num(1.0)]),
+            ("/cue/1/armed", vec![num(0.0)]),
+        ],
+    );
+    assert!(show.cues[0].flagged, "flagged in Show mode");
+    assert!(!show.cues[0].armed, "disarmed in Show mode");
+    // What isn't done is answered with an error (to a client that asks
+    // every reply): no such cue, a test's show in place.
+    let bodies = |sent: Vec<(Peer, Vec<u8>)>| -> Vec<Value> {
+        sent.iter()
+            .map(|(_, b)| match &messages(b)[0].1[0] {
+                OscValue::Text(t) => serde_json::from_str(t).unwrap(),
+                _ => panic!(),
+            })
+            .collect()
+    };
+    let sent = drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[
+            ("/alwaysReply", vec![num(1.0)]),
+            ("/cue/99/flagged", vec![num(1.0)]),
+            ("/cue/1/flagged", vec![num(0.0)]),
+        ],
+    );
+    let b = bodies(sent);
+    assert_eq!(b[1]["status"], json!("error"), "{b:?}");
+    assert_eq!(b[2]["status"], json!("ok"), "{b:?}");
+    assert!(!show.cues[0].flagged);
+    st.test_locked = true;
+    let b = bodies(drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/cue/1/flagged", vec![num(1.0)])],
+    ));
+    assert_eq!(b[0]["status"], json!("error"), "{b:?}");
+    assert!(!show.cues[0].flagged, "never in a test's show");
+}
+
+#[test]
+fn a_flag_from_outside_is_a_step_of_its_own_beside_the_operators_edit() {
+    let mut show = show();
+    let mut e = Engine::for_tests();
+    let mut st = UiState::default();
+    let mut q = Qlab::default();
+    let t0 = Instant::now();
+    let a = Peer::Udp("127.0.0.1:53001".parse().unwrap());
+    st.history.reset(serde_json::to_string(&show).unwrap());
+    // The operator is typing a name (a burst under way, seen).
+    show.cues[0].name = "Renamed".into();
+    st.history
+        .observe(&serde_json::to_string(&show).unwrap(), 1.0);
     drive(
         &mut q,
         &mut show,
@@ -1365,5 +1434,28 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         a,
         &[("/cue/1/flagged", vec![num(1.0)])],
     );
-    assert!(!show.cues[0].flagged);
+    // The operator types on.
+    show.cues[0].name = "Renamed again".into();
+    st.history
+        .observe(&serde_json::to_string(&show).unwrap(), 1.1);
+    // One undo takes the operator's second burst, the next the flag alone,
+    // the next the first rename.
+    let undo = |st: &mut UiState| -> Show {
+        serde_json::from_str(&st.history.undo().expect("a step")).unwrap()
+    };
+    let back = undo(&mut st);
+    assert_eq!(
+        (back.cues[0].name.as_str(), back.cues[0].flagged),
+        ("Renamed", true)
+    );
+    let back = undo(&mut st);
+    assert_eq!(
+        (back.cues[0].name.as_str(), back.cues[0].flagged),
+        ("Renamed", false)
+    );
+    let back = undo(&mut st);
+    assert_eq!(
+        (back.cues[0].name.as_str(), back.cues[0].flagged),
+        ("Opening", false)
+    );
 }

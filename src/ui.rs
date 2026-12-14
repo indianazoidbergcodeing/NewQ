@@ -14681,6 +14681,11 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
                 None => engine.log(format!("Remote: no cue for MIDI note {note}")),
             }
         }
+        Command::Arm(_) | Command::Disarm(_) | Command::Flag(..) => {
+            if let Err(why) = remote_edit(&cmd, show, engine, st) {
+                engine.log(format!("Remote: {why}"));
+            }
+        }
         Command::Reset => {
             engine.reset_all(show);
             st.audition.stop_all();
@@ -14692,9 +14697,6 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
         | Command::Fire(ref n)
         | Command::Stop(ref n)
         | Command::FadeOut(ref n)
-        | Command::Arm(ref n)
-        | Command::Disarm(ref n)
-        | Command::Flag(ref n, _)
         | Command::LoadCue(ref n)
         | Command::PauseCue(ref n)
         | Command::ResumeCue(ref n)
@@ -14724,21 +14726,6 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
                     }
                     Command::Fire(_) => engine.fire(show, id),
                     Command::Stop(_) => engine.stop_cue(id, 0.0),
-                    Command::Arm(_) | Command::Disarm(_) => {
-                        let armed = matches!(cmd, Command::Arm(_));
-                        apply(Action::SetArmed(id, armed), show, engine, st);
-                        // Changed from outside the window: looked at again
-                        // (the undo step, QLab's updates).
-                        st.json_stale = true;
-                    }
-                    Command::Flag(_, to) => {
-                        let now = show.cue(id).is_some_and(|c| c.flagged);
-                        let to = to.unwrap_or(!now);
-                        if to != now {
-                            apply(Action::SetFlagged(id, to), show, engine, st);
-                            st.json_stale = true;
-                        }
-                    }
                     Command::LoadCue(_) => {
                         engine.control_target(show, ControlAction::Load, id, "Remote");
                         select(show, st, engine, Some(id));
@@ -14761,6 +14748,85 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
             }
         }
     }
+}
+
+/// Arm, disarm or flag cues from a remote (OSC). These run the show, as
+/// QLab lets a remote arm, and a stage manager flags during a run: they are
+/// done in Show mode too (the owner's ruling), never while a test's show is in
+/// place. Each is a step of its own to undo (`remote_step`). An error says
+/// why nothing was done; a cue already as asked is no error.
+pub fn remote_edit(
+    cmd: &Command,
+    show: &mut Show,
+    engine: &mut Engine,
+    st: &mut UiState,
+) -> Result<(), String> {
+    // (armed, flagged) as each cue is to be.
+    let (n, edit): (&str, Box<dyn Fn(&Cue) -> (bool, bool)>) = match cmd {
+        Command::Arm(n) => (n, Box::new(|c: &Cue| (true, c.flagged))),
+        Command::Disarm(n) => (n, Box::new(|c: &Cue| (false, c.flagged))),
+        Command::Flag(n, to) => {
+            let to = *to;
+            (
+                n,
+                Box::new(move |c: &Cue| (c.armed, to.unwrap_or(!c.flagged))),
+            )
+        }
+        _ => return Err("not an edit".into()),
+    };
+    let targets = remote_targets(show, st, engine, n);
+    if targets.is_empty() {
+        // Every cue playing is none at all if nothing is.
+        return if n == "active" {
+            Ok(())
+        } else {
+            Err(format!("there is no cue {}", remote_name(n)))
+        };
+    }
+    if st.test_locked {
+        return Err(format!(
+            "a test is running: stop it ({}) to change the show",
+            TEST_MODE_ITEM.path()
+        ));
+    }
+    let changes: Vec<(usize, bool, bool)> = targets
+        .iter()
+        .filter_map(|id| {
+            let i = show.cue_index(*id)?;
+            let (armed, flagged) = edit(&show.cues[i]);
+            let c = &show.cues[i];
+            (c.armed != armed || c.flagged != flagged).then_some((i, armed, flagged))
+        })
+        .collect();
+    if !changes.is_empty() {
+        remote_step(show, st, |show| {
+            for (i, armed, flagged) in changes {
+                show.cues[i].armed = armed;
+                show.cues[i].flagged = flagged;
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Make `edit` to the show as a step of its own in the undo history: the
+/// operator's edit under way (if any) is closed first, so the two never
+/// merge, and the remote's is closed after, so the operator's next one
+/// doesn't join it.
+fn remote_step(show: &mut Show, st: &mut UiState, edit: impl FnOnce(&mut Show)) {
+    if let Ok(before) = serde_json::to_string(show) {
+        st.history.observe(&before, 0.0);
+    }
+    st.history.end_burst();
+    edit(show);
+    let after = serde_json::to_string(show).ok();
+    if let Some(json) = &after {
+        st.history.observe(json, 0.0);
+    }
+    st.history.end_burst();
+    st.set_json(after);
+    // Looked at again (QLab's updates, the network's show).
+    st.json_stale = true;
 }
 
 /// How a remote message names a cue in a message to the log.

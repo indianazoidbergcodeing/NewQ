@@ -3183,4 +3183,37 @@ fn a_backup_cut_off_and_then_stalled_still_holds_back() {
     w.run(50.0);
     assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
     assert_eq!(w.leaders(), vec![0]);
+#[test]
+fn a_followers_played_marks_go_with_another_show_and_stay_through_edits() {
+    // The primary names its show; an older one names none (0, unwritten).
+    let mut p = show_parts(1, "{}")[0].clone();
+    let old = serde_json::to_string(&p).unwrap();
+    assert!(!old.contains("\"show\""), "{old}");
+    p.show = show_identity(4);
+    let back: ShowPart = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back.show, p.show);
+    let older: ShowPart = serde_json::from_str(&old).unwrap();
+    assert_eq!(older.show, 0);
+    // The same show through its edits (one epoch), another for another.
+    assert_eq!(show_identity(4), show_identity(4));
+    assert_ne!(show_identity(4), show_identity(5));
+    assert_ne!(show_identity(0), 0);
+    let mut followed = None;
+    assert!(
+        !another_show(&mut followed, show_identity(4)),
+        "the first taken"
+    );
+    assert!(
+        !another_show(&mut followed, show_identity(4)),
+        "an edit of it"
+    );
+    assert!(
+        !another_show(&mut followed, 0),
+        "an older primary's: nothing known"
+    );
+    assert!(
+        another_show(&mut followed, show_identity(5)),
+        "another show"
+    );
+    assert!(!another_show(&mut followed, show_identity(5)));
 }

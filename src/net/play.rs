@@ -465,6 +465,38 @@ pub struct ShowPart {
     pub part: u32,
     pub parts: u32,
     pub data: String,
+    /// Which show it is on the primary (`show_identity`): the same through
+    /// its edits and saves, another for another show opened (or a run of
+    /// the primary). A follower forgets its played marks when it changes.
+    /// 0 (unwritten) from an older NewQ, which neither sends nor reads it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub show: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// A follower given the primary's show `id` (`ShowPart::show`), having
+/// followed `followed` until now: whether it is another show than that one,
+/// whose played marks are to be forgotten. Notes `id` as followed. 0 (an
+/// older primary's) and the first show taken (the marks went when it started
+/// to follow) are not.
+pub fn another_show(followed: &mut Option<u64>, id: u64) -> bool {
+    if id == 0 {
+        return false;
+    }
+    let other = followed.is_some_and(|old| old != id);
+    *followed = Some(id);
+    other
+}
+
+/// The show the primary has open, as `ShowPart::show` names it: this run of
+/// NewQ and its show's epoch (`UiState::show_epoch`), never 0.
+pub fn show_identity(epoch: u64) -> u64 {
+    static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let run = *RUN.get_or_init(crate::net::node::random_u64);
+    show_hash(&format!("{run:016x}/{epoch}")).max(1)
 }
 
 /// The size of a show piece (characters of JSON).
@@ -506,6 +538,7 @@ pub fn show_parts(version: u64, json: &str) -> Vec<ShowPart> {
             part: i as u32,
             parts,
             data: d.to_string(),
+            show: 0,
         })
         .collect()
 }

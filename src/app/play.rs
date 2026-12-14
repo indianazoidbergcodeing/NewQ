@@ -63,6 +63,9 @@ pub(super) struct Playing {
     /// A show was taken from the primary in this run (automatic takeover is
     /// armed by it, also while an edit's newer show is on its way).
     took_this_run: bool,
+    /// The primary's show (`ShowPart::show`) last taken: another one
+    /// forgets the played marks.
+    followed_show: Option<u64>,
     told: Option<Instant>,
     /// The primary asked for NewQ to start again.
     pub restart: bool,
@@ -263,6 +266,9 @@ impl App {
             }
             NetMode::Follower => {
                 self.play.assembly = ShowAssembly::default();
+                // Starting to follow: what played here isn't the primary's.
+                self.play.followed_show = None;
+                self.engine.forget_played();
             }
             NetMode::Off => {}
         }
@@ -351,7 +357,9 @@ impl App {
             }
             Msg::PlayOutside(b) if primary => self.play.follower.heard_outside(*b),
             Msg::ShowPart(p) if primary => {
+                let id = p.show;
                 if let Some((_, hash, json)) = self.play.assembly.take(*p) {
+                    self.follow_show_identity(id);
                     self.take_show(hash, json);
                 }
             }
@@ -369,6 +377,17 @@ impl App {
             // Line-up's crosses (`app/lineup.rs`: `lineup::route` is the rule).
             Msg::LineUp(m) => self.line_up_message(from, *m, primary),
             _ => {}
+        }
+    }
+
+    /// The primary's show is `id` (`ShowPart::show`): another show than
+    /// the one followed until now forgets the played marks (they were of
+    /// that show); edits of the same show keep them. 0, an older primary's:
+    /// nothing known, nothing forgotten.
+    fn follow_show_identity(&mut self, id: u64) {
+        if crate::net::play::another_show(&mut self.play.followed_show, id) {
+            log::info!("show network: the primary has another show: played marks forgotten");
+            self.engine.forget_played();
         }
     }
 
@@ -479,7 +498,9 @@ impl App {
         if self.play.hash != Some(h) && (settled || self.play.hash.is_none()) {
             self.play.version += 1;
             self.play.hash = Some(h);
-            for p in show_parts(self.play.version, &json) {
+            let id = crate::net::play::show_identity(self.ui.show_epoch);
+            for mut p in show_parts(self.play.version, &json) {
+                p.show = id;
                 self.net.tell(None, Msg::ShowPart(Box::new(p)), false);
             }
             self.play.resent.clear();
@@ -512,7 +533,9 @@ impl App {
                 continue;
             }
             self.play.resent.insert(who, now);
-            for p in show_parts(self.play.version, &json) {
+            let id = crate::net::play::show_identity(self.ui.show_epoch);
+            for mut p in show_parts(self.play.version, &json) {
+                p.show = id;
                 self.net.tell(Some(who), Msg::ShowPart(Box::new(p)), false);
             }
         }

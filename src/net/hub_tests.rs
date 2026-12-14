@@ -1848,6 +1848,7 @@ impl Stranger {
             part: 0,
             parts: 1,
             data: "{}".into(),
+            show: 0,
         };
         self.say(&Msg::ShowPart(Box::new(part)));
         self.say(&Msg::Restart);
@@ -1982,6 +1983,7 @@ fn a_stranger_with_a_displays_id_is_sent_nothing_by_a_primary_with_a_passcode() 
         part: 0,
         parts: 1,
         data: "{}".into(),
+        show: 0,
     };
     p.tell(None, Msg::ShowPart(Box::new(part.clone())), false);
     p.tell(Some(did), Msg::ShowPart(Box::new(part)), true);
@@ -2072,6 +2074,7 @@ fn with_a_passcode_from_the_start_adding_orders_and_taking_control_work() {
         part: 0,
         parts: 1,
         data: "\"".repeat(crate::net::play::SHOW_PART),
+        show: 0,
     };
     let _ = d.take_events();
     p.tell(Some(did), Msg::ShowPart(Box::new(part.clone())), false);

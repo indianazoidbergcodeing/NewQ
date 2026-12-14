@@ -197,10 +197,14 @@ is a piece of a longer entry that covered several areas.
 
   `qlab.rs`: `flagged` answers `Cue::flagged`; `/cue/x/flagged <bool>` (QLab 5's booleans,
   `qlab_bool`: a number is true unless 0, a word by its first letter N/F/0 or Y/T/1-9, `toggle`)
-  and `/cue/x/flagged/toggle` are `Ask::Do(Command::Flag(cue, Option<bool>))`, run by
-  `ui::run_remote` as `Action::SetFlagged` (refused in Show mode, as arming is); it and Arm/Disarm
-  set `UiState::json_stale`, so the change is a step and reaches `/updates` clients. `isChildFlagged`
+  and `/cue/x/flagged/toggle` are `Ask::Do(Command::Flag(cue, Option<bool>))`, done, with
+  `/cue/x/arm|disarm|armed`, by `ui::remote_edit` (owner's ruling: in Show mode too, as QLab lets
+  a remote arm and a stage manager flags during a run; never under `test_locked`; no such cue or a
+  test's show is an `Err`, which `qlab::run` answers with `status: error` to an `/alwaysReply`
+  client; `run_remote` logs it). `remote_step` makes the change its own undo step (the
+  operator's burst closed before, its own after) and sets `json_stale`. `isChildFlagged`
   (in `CUE_KEYS`) for a group and for a list (`#L<n>`); other cues have none. The change reaches
   subscribed clients as any cue edit does (its JSON hash). QLab 5 has no played-state key
   (no `hasPlayed`/`hasFired` in its dictionary), so none is answered. Test
-  `qlab/tests.rs::a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks`.
+  `qlab/tests.rs::a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks`,
+  `a_flag_from_outside_is_a_step_of_its_own_beside_the_operators_edit`.

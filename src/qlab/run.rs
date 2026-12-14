@@ -220,6 +220,10 @@ impl Qlab {
                 Ok(None)
             }
             Ask::KeepAlive => Ok(None),
+            // An edit (arm, flag) says why it wasn't done.
+            Ask::Do(cmd @ (Command::Arm(_) | Command::Disarm(_) | Command::Flag(..))) => {
+                crate::ui::remote_edit(cmd, show, engine, st).map(|()| None)
+            }
             Ask::Do(cmd) => {
                 crate::ui::run_remote(cmd.clone(), show, engine, st);
                 Ok(None)

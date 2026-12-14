@@ -6692,6 +6692,12 @@ impl Engine {
         if self.gated(|_| crate::net::play::Command::ClearPlayed) {
             return;
         }
+        self.forget_played();
+    }
+
+    /// Forget the played marks here alone, never sent to a show network (a
+    /// follower given another show, or starting to follow).
+    pub fn forget_played(&mut self) {
         self.played.clear();
     }
 
