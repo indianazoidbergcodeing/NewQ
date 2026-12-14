@@ -29,6 +29,8 @@ from start-up), **primary control**, **backup control**.
 - R6. Video inputs: either streamed from one computer (low budget; NDI and the server
   streams exist) or a capture card in each display computer (large budget).
 - R7. Backup takeover is manual first (agreed). Automatic may follow.
+  Owner's ruling (2026-12-14): **automatic takeover, optional in settings, off by default**
+  (`net/failover.rs`; Settings ▸ Show network ▸ Automatic takeover, saved in the show).
 - R8. Send cues, scripts, MIDI/OSC/timecode input and recordings run on the primary
   only, so nothing fires twice.
 - R9. Today the sync trial is simulated; latency is improved as real hardware is tried.
@@ -141,7 +143,7 @@ is "catch up after a restart".
 `term` is a counter. The primary's messages carry it. Take control on the backup raises
 the term and announces it; every computer obeys the highest term it has seen, and an
 old primary that comes back and sees a higher term becomes the backup (never two
-primaries obeyed). Manual only (R7). The backup's window follows the primary (show,
+primaries obeyed). Manual first (R7); automatic when the show turns it on (R7's ruling). The backup's window follows the primary (show,
 playheads, what is playing) with its controls locked but for Take control.
 
 ### D8. Display computers

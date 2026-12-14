@@ -151,6 +151,15 @@ pub struct Show {
         deserialize_with = "compat::lenient"
     )]
     pub wait_cards: WaitCards,
+    /// Whether a backup takes control by itself when the primary has been
+    /// silent for its grace time (`net::failover`, R7). Off unless set; read
+    /// leniently, unwritten at its default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::net::failover::Takeover::is_default",
+        deserialize_with = "compat::lenient"
+    )]
+    pub takeover: crate::net::failover::Takeover,
     /// The 3D stage: a venue model and the screens in it (`stage3d`).
     #[serde(default, skip_serializing_if = "crate::stage3d::Stage3d::is_empty")]
     pub stage3d: crate::stage3d::Stage3d,
@@ -484,6 +493,7 @@ impl Default for Show {
             library_folders: Vec::new(),
             no_transfer_cards: false,
             wait_cards: WaitCards::UntilReady,
+            takeover: Default::default(),
             stage3d: Default::default(),
             multiview: None,
             templates: Vec::new(),
@@ -4956,6 +4966,20 @@ impl Show {
     /// The displays' MPCDI files (on or off), each once, in the displays'
     /// order: the show's files as a cue's are (the manifest, the Media
     /// manager).
+    /// The computers of a show network the show gives a display or a sound
+    /// output to (a backup expects to hear them: `net::failover`).
+    pub fn named_computers(&self) -> Vec<crate::net::node::NodeId> {
+        let mut v: Vec<_> = self
+            .outputs
+            .iter()
+            .filter_map(|o| o.computer)
+            .chain(self.audio_outputs.iter().flat_map(|a| a.computers.iter().copied()))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn mpcdi_paths(&self) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
         for m in self.outputs.iter().filter_map(|o| o.mpcdi.as_ref()) {
@@ -10003,6 +10027,35 @@ mod tests {
             let back: Show = serde_json::from_str(&serde_json::to_string(&show).unwrap()).unwrap();
             assert_eq!(back.wait_cards, w);
         }
+    }
+
+    #[test]
+    fn automatic_takeover_follows_the_show_and_is_not_written_at_its_default() {
+        use crate::net::failover::{DEFAULT_GRACE_MS, Takeover};
+        let json = serde_json::to_string(&Show::default()).unwrap();
+        assert!(!json.contains("takeover"), "{json}");
+        // A show from before the setting: off, with the default grace time.
+        let old = r#"{"version": 2, "name": "Old", "outputs": [], "cues": [], "next_id": 1}"#;
+        let back: Show = serde_json::from_str(old).unwrap();
+        assert_eq!(back.takeover, Takeover::default());
+        assert!(!back.takeover.automatic);
+        assert_eq!(back.takeover.grace_ms, DEFAULT_GRACE_MS);
+        let show = Show {
+            takeover: Takeover {
+                automatic: true,
+                grace_ms: 5000,
+            },
+            ..Show::default()
+        };
+        let json = serde_json::to_string(&show).unwrap();
+        let back: Show = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.takeover, show.takeover);
+        // One a later NewQ wrote in a shape this one can't read: the default,
+        // and the show still loads.
+        let later = r#"{"version": 2, "name": "Later", "outputs": [], "cues": [], "next_id": 1,
+                        "takeover": {"automatic": "when quorum"}}"#;
+        let back: Show = serde_json::from_str(later).unwrap();
+        assert_eq!(back.takeover, Takeover::default());
     }
 
     #[test]

@@ -966,6 +966,27 @@ impl App {
                         role.described()
                     ));
                 }
+                NetEvent::TookControl { from, took } => {
+                    self.engine.log(if took.automatic {
+                        format!(
+                            "Show network: {from} wasn't heard for {:.1} s: this computer took \
+                             control by itself (automatic takeover) and runs the show now",
+                            took.quiet_ms as f64 / 1000.0
+                        )
+                    } else {
+                        format!("Show network: this computer took control from {from}")
+                    });
+                }
+                NetEvent::SteppedDown { by, took } => {
+                    self.engine.log(format!(
+                        "Show network: {by} took control{}; this computer is the backup now",
+                        if took.is_some_and(|t| t.automatic) {
+                            " by itself (automatic takeover)"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
                 NetEvent::Identify { .. } => {
                     self.engine
                         .log("Show network: the primary asked this computer to show its name");
@@ -4853,6 +4874,9 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // The other computers hear that this one leaves on purpose: a backup
+        // doesn't take control by itself for it (`net::failover`).
+        self.net.leave();
         // A test ended by the quit told the computers so (`End`): sent before
         // the show network closes, or they would measure on, muted.
         self.net_test_flush();

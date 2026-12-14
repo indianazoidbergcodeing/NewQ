@@ -110,6 +110,11 @@ impl Session {
         self.urgent.try_send(frame).is_ok()
     }
 
+    /// Frames are waiting to be written.
+    pub fn queued(&self) -> bool {
+        !self.tx.is_empty() || !self.urgent.is_empty()
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
     }

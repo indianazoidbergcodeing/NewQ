@@ -1305,3 +1305,83 @@ fn a_cue_whose_mask_file_a_computer_lacks_is_marked() {
     let (_, tip) = net_media::cue_mark(&show, &st, &c).expect("marked");
     assert!(tip.contains("Left: 43 %"), "{tip}");
 }
+
+/// Automatic takeover: the primary turns it on from its Show network page (in
+/// both interfaces), and it is the show's; a backup's banner says it is on,
+/// and after a takeover both computers say what happened.
+#[test]
+fn automatic_takeover_is_set_on_the_page_and_said_on_both_computers() {
+    for modern in [false, true] {
+        let (mut w, mut show, mut st) = window(modern, SettingsPage::Network, primary_view());
+        assert!(!show.takeover.automatic, "off by default");
+        assert!(w.find("net_rects", "takeover_grace").is_some());
+        w.press(&mut show, &mut st, "net_rects", "takeover_auto");
+        assert!(show.takeover.automatic, "modern {modern}");
+        assert_eq!(show.takeover.grace_ms, 3000);
+    }
+    // A backup following Booth, with it on: its banner says so.
+    let mut st = UiState::default();
+    st.net = Arc::new(follower_view(Role::Backup));
+    let mut show = Show::default();
+    show.takeover.automatic = true;
+    let mut w = Win::new();
+    w.settle(&mut show, &mut st);
+    assert!(w.find("net_rects", "takeover_on").is_some());
+    // Held, while the primary is quiet: the reason instead.
+    let mut v = follower_view(Role::Backup);
+    v.takeover_held = Some("Automatic takeover is held: another computer…".into());
+    st.net = Arc::new(v);
+    w.settle(&mut show, &mut st);
+    assert!(w.find("net_rects", "takeover_held").is_some());
+    assert!(w.find("net_rects", "takeover_on").is_none());
+    // The computer that took control by itself.
+    let took = crate::net::proto::Took {
+        automatic: true,
+        at_ms: 1_800_000_000_000,
+        quiet_ms: 3400,
+    };
+    let mut v = primary_view();
+    v.took_control_from = Some("Booth".into());
+    v.took = Some(took);
+    let words = takeover_words(&v).unwrap();
+    assert!(
+        words.contains("took control by itself") && words.contains("Booth") && words.contains("3.4 s"),
+        "{words}"
+    );
+    assert!(words.contains(&time_of_day(took.at_ms)), "{words}");
+    let st = UiState {
+        net: Arc::new(v),
+        ..Default::default()
+    };
+    let (line, _) = st.takeover_line().unwrap();
+    assert!(line.contains("(automatic)") && line.contains("Booth"), "{line}");
+    // The old primary, now the backup.
+    let mut v = follower_view(Role::Backup);
+    v.stepped_down = Some(crate::net::hub::SteppedDown {
+        by: "Booth".into(),
+        took: Some(took),
+        heard_ms: took.at_ms + 9000,
+    });
+    let words = takeover_words(&v).unwrap();
+    assert!(
+        words.contains("Booth took control at")
+            && words.contains("automatic")
+            && words.contains("is the backup now"),
+        "{words}"
+    );
+    let mut st = UiState {
+        net: Arc::new(v),
+        ..Default::default()
+    };
+    assert!(st.takeover_line().unwrap().0.contains("this computer is the backup"));
+    let mut show = Show::default();
+    let mut w = Win::new();
+    w.settle(&mut show, &mut st);
+    assert!(w.find("net_rects", "stepped_down").is_some());
+    // Nobody else says anything.
+    let plain = UiState {
+        net: Arc::new(primary_view()),
+        ..Default::default()
+    };
+    assert_eq!(plain.takeover_line(), None);
+}

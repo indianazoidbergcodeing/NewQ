@@ -6,6 +6,13 @@ release page, and a release is refused if it has none.
 
 ## Unreleased
 
+- **Automatic takeover.** A backup can now take control by itself when the primary stops:
+  turn it on in *Settings ▸ Show network ▸ Automatic takeover* (off unless you do) and set how
+  long the primary must be silent first (3 seconds unless changed). What is playing carries on
+  without a jump. The backup holds back when a display computer still hears the primary, when it
+  can't hear any other computer (its own cable), and when the primary was closed on purpose.
+  Both computers say what happened and when; control never goes back by itself.
+
 ## 0.50.0
 
 - **Audio slices and level envelopes.** A sound or video cue's waveform (its *Time & loops*

@@ -147,6 +147,13 @@ pub struct SyncFacts {
     pub in_step: bool,
     pub standing: Option<String>,
     pub start_at_login: bool,
+    // ---- Automatic takeover (`net::failover`) ----
+    /// The show's setting (a follower's: the primary's show's).
+    pub takeover: super::failover::Takeover,
+    /// A follower holds the show the primary sent.
+    pub show_from_primary: bool,
+    /// The computers the show gives a display or a sound output to.
+    pub named: Vec<NodeId>,
 }
 
 /// What the hub tells the app.
@@ -156,6 +163,12 @@ pub enum NetEvent {
     RoleChanged { role: Role, primary: Option<NodeId> },
     /// Show this computer's name big for this long.
     Identify { seconds: f32 },
+    /// This computer took control (stage 5): by itself (automatic takeover)
+    /// or by the operator's press, from the primary of this name.
+    TookControl { from: String, took: proto::Took },
+    /// This primary stepped down: `by` took control (`took`: how, when it
+    /// said so).
+    SteppedDown { by: String, took: Option<proto::Took> },
     /// A message the hub doesn't handle itself, from a computer of the network.
     #[allow(dead_code)] // what later stages (clock, commands, show sync) receive
     Message { from: NodeId, msg: Msg },
@@ -209,6 +222,10 @@ pub struct Following {
 
 /// The primary is said to have gone quiet after this long without a word.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
+/// A primary heard this long after it said it was leaving is back.
+const LEFT_FOR: Duration = Duration::from_secs(2);
+/// How long a NewQ that quits waits for its `Msg::Leaving` to go out.
+const LEAVING_WAIT: Duration = Duration::from_millis(500);
 
 /// Everything the UI shows of the show network, published by the hub.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -231,6 +248,15 @@ pub struct NetView {
     /// `network::sound_after_takeover`).
     pub took_control_from: Option<String>,
     pub took_control_from_id: Option<NodeId>,
+    /// How and when it took control (while it is the primary).
+    pub took: Option<proto::Took>,
+    /// This computer was the primary and another took control: who, how
+    /// (when it said), and when this computer heard of it (ms since 1970).
+    /// Kept while it isn't the primary.
+    pub stepped_down: Option<SteppedDown>,
+    /// A backup: why it doesn't take control by itself while the primary is
+    /// quiet (`failover::Verdict::words`).
+    pub takeover_held: Option<String>,
     /// The address each computer with a session up is connected on, with the
     /// port it listens on (the Show network page shows it).
     pub reached: Vec<(NodeId, std::net::SocketAddr)>,
@@ -274,6 +300,19 @@ impl NetView {
     }
 }
 
+/// Another computer took control from this one (`NetView::stepped_down`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SteppedDown {
+    pub by: String,
+    pub took: Option<proto::Took>,
+    pub heard_ms: i64,
+}
+
+/// Now, in milliseconds since 1970 (`proto::Took::at_ms`).
+pub fn wall_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
 /// Everything that reaches the hub's thread.
 pub enum Event {
     Heard(Heard),
@@ -299,6 +338,9 @@ pub enum Event {
         urgent: bool,
     },
     Sync(SyncFacts),
+    /// This NewQ is quitting: say `Msg::Leaving` to every computer, then
+    /// answer (the app waits a moment for it).
+    Leave(Sender<()>),
     Quit,
 }
 
@@ -415,6 +457,17 @@ impl Hub {
         self.primary_clock.now()
     }
 
+    /// This NewQ is quitting on purpose: the other computers are told
+    /// (`Msg::Leaving`), so a backup doesn't take control by itself for the
+    /// silence. Waits at most about a second. (Dropping the hub says
+    /// nothing: to the others that is a computer that stopped.)
+    pub fn leave(&self) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        if self.tx.send(Event::Leave(tx)).is_ok() {
+            let _ = rx.recv_timeout(Duration::from_millis(1200));
+        }
+    }
+
     /// What happened since the last call.
     pub fn take_events(&self) -> Vec<NetEvent> {
         self.events.try_iter().collect()
@@ -473,6 +526,8 @@ struct Peer {
     dial_logged: Option<(String, Instant)>,
     /// `problem` is this hub's "can't reach" sentence.
     reach_problem: bool,
+    /// What its last beacon said of its primary (`Beacon::primary_ms`).
+    primary_ms: Option<u64>,
 }
 
 impl Peer {
@@ -506,6 +561,7 @@ impl Peer {
             dial_error: None,
             dial_logged: None,
             reach_problem: false,
+            primary_ms: None,
         }
     }
 
@@ -620,6 +676,17 @@ struct State {
     /// Another NewQ beaconing with this computer's id: where, when last
     /// heard, and how many of its beacons came.
     twin_self: Option<(SocketAddr, Instant, u32)>,
+    // ---- Automatic takeover (`net::failover`) ----
+    /// The primary this computer follows, and when it was last heard; set
+    /// once a session with it has been obeyed in this run.
+    primary_last: Option<(NodeId, Instant)>,
+    /// That primary said it was leaving, at this time.
+    primary_left: Option<(NodeId, Instant)>,
+    /// The rule's last verdict (said in the log when it changes).
+    verdict: Option<super::failover::Verdict>,
+    /// How and when this computer took control.
+    took: Option<proto::Took>,
+    stepped_down: Option<SteppedDown>,
 }
 
 impl State {
@@ -656,6 +723,11 @@ impl State {
             took_from_id: None,
             link: Link::Unknown,
             twin_self: None,
+            primary_last: None,
+            primary_left: None,
+            verdict: None,
+            took: None,
+            stepped_down: None,
         }
     }
 
@@ -745,7 +817,22 @@ impl State {
             term: self.me.term,
             on: self.me.on,
             system: std::env::consts::OS.into(),
+            primary_ms: self.primary_ms(Instant::now()),
         }
+    }
+
+    /// A follower: how long ago it last heard its primary (since it started,
+    /// when it hasn't), for its beacon.
+    fn primary_ms(&self, now: Instant) -> Option<u64> {
+        if !self.me.adopted() || self.me.role == Role::Primary {
+            return None;
+        }
+        let id = self.me.primary?;
+        let last = self
+            .primary_last
+            .filter(|(p, _)| *p == id)
+            .map_or(self.started, |(_, t)| t);
+        Some(now.saturating_duration_since(last).as_millis() as u64)
     }
 
     fn refresh_beacon(&self) {
@@ -811,6 +898,10 @@ impl State {
             }
             Event::Tell { to, msg, urgent } => self.tell(to, &msg, urgent),
             Event::Sync(f) => self.sync = f,
+            Event::Leave(done) => {
+                self.say_leaving();
+                let _ = done.send(());
+            }
             #[cfg(test)]
             Event::BroadcastJson(body) => {
                 let mut frame = (body.len() as u32).to_be_bytes().to_vec();
@@ -1045,6 +1136,7 @@ impl State {
             p.addr = Some(best);
         }
         p.heard = Some(now);
+        p.primary_ms = b.primary_ms;
         if b.proto != proto::PROTOCOL {
             p.problem = Some(proto::mismatch_sentence(
                 &p.name,
@@ -1102,6 +1194,7 @@ impl State {
             term: self.me.term,
             nonce,
             tcp_port: self.net.as_ref().map_or(0, |n| n.port),
+            took: self.took.filter(|_| self.me.role == Role::Primary),
         });
         conn.session.send(&hello);
         self.conns.insert(id, conn);
@@ -1309,12 +1402,28 @@ impl State {
                             // A newer primary (a backup that took control):
                             // this one steps down to be the backup (stage 5),
                             // and lets go of the computers it ran.
-                            log::info!(
-                                "show network: {} took control (turn {}): this computer is \
+                            let took = conn.hello.as_ref().and_then(|h| h.took);
+                            log::warn!(
+                                "show network: {} took control{} (turn {}): this computer is \
                                  the backup now",
                                 claim.from_name,
+                                if took.is_some_and(|t| t.automatic) {
+                                    " by itself (automatic takeover)"
+                                } else {
+                                    ""
+                                },
                                 claim.term
                             );
+                            self.stepped_down = Some(SteppedDown {
+                                by: claim.from_name.clone(),
+                                took,
+                                heard_ms: wall_ms(),
+                            });
+                            self.took = None;
+                            let _ = self.out.send(NetEvent::SteppedDown {
+                                by: claim.from_name.clone(),
+                                took,
+                            });
                             for (id, conn) in self.conns.iter_mut() {
                                 if *id != c && !conn.closing {
                                     conn.closing = true;
@@ -1452,6 +1561,15 @@ impl State {
             Msg::Hello(_) | Msg::Unknown => {}
             Msg::Prove { mac } => self.proved(c, mac),
             Msg::Ping { n } => self.send(c, &Msg::Pong { n }),
+            Msg::Leaving => {
+                if obeying && from.is_some() && from == self.me.primary {
+                    log::info!(
+                        "show network: the primary says it is leaving (its NewQ quits or it \
+                         left the show network)"
+                    );
+                    self.primary_left = from.map(|id| (id, now));
+                }
+            }
             Msg::Pong { .. } => {}
             Msg::Welcome => {
                 // Said by a computer that takes orders from this one: it means
@@ -1672,6 +1790,7 @@ impl State {
                 self.set_me(next);
             }
             NetAction::SetOn(false) => {
+                self.say_leaving();
                 let next = node::switch_off(&self.me);
                 self.set_me(next);
                 self.close_everything();
@@ -1725,7 +1844,7 @@ impl State {
             NetAction::Release(id) => self.order(id, Msg::Release),
             NetAction::Restart(id) => self.order(id, Msg::Restart),
             NetAction::StartAtLogin(id, on) => self.order(id, Msg::StartAtLogin { on }),
-            NetAction::TakeControl => self.take_control(now),
+            NetAction::TakeControl => self.take_control(now, None),
             NetAction::Forget(id) => {
                 if self.me.role != Role::Primary {
                     return;
@@ -1953,6 +2072,10 @@ impl State {
             self.twin_self = None;
         }
         self.keep_clock();
+        self.note_primary(now);
+        self.failover(now);
+        // Its beacon says afresh when it last heard the primary.
+        self.refresh_beacon();
         // Computers of other networks, or waiting, long gone are forgotten.
         let mine = self.me.network;
         self.peers.retain(|_, p| {
@@ -2292,7 +2415,7 @@ impl State {
     /// made again the other way round (the primary dials). The computers of
     /// the network obey it as soon as they hear it; the old primary, if it is
     /// there, steps down to be the backup when it does.
-    fn take_control(&mut self, now: Instant) {
+    fn take_control(&mut self, now: Instant, automatic: Option<Duration>) {
         let seen = self
             .peers
             .values()
@@ -2323,14 +2446,32 @@ impl State {
                 .unwrap_or_else(|| "the primary".into()),
         );
         log::info!(
-            "show network: this computer takes control (turn {}){}",
+            "show network: this computer takes control (turn {}){}{}",
             next.term,
             self.me
                 .primary_name
                 .as_ref()
                 .map(|p| format!(" from {p}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if automatic.is_some() {
+                " by itself (automatic takeover)"
+            } else {
+                ""
+            }
         );
+        let took = proto::Took {
+            automatic: automatic.is_some(),
+            at_ms: wall_ms(),
+            quiet_ms: automatic.map_or(0, |q| q.as_millis() as u64),
+        };
+        self.took = Some(took);
+        self.stepped_down = None;
+        self.primary_last = None;
+        self.primary_left = None;
+        let _ = self.out.send(NetEvent::TookControl {
+            from: self.took_from.clone().unwrap_or_default(),
+            took,
+        });
         self.set_me(next);
         for c in self.conns.values_mut() {
             c.closing = true;
@@ -2344,6 +2485,164 @@ impl State {
             p.problem = None;
         }
         self.keep_clock();
+    }
+
+    // ---- Automatic takeover (`net::failover`) ----
+
+    /// A follower keeps when it last heard its primary: a message on the
+    /// session it obeys, or a beacon, once it has obeyed it in this run (a
+    /// session closed after a silence doesn't make it forget).
+    fn note_primary(&mut self, now: Instant) {
+        let id = self
+            .me
+            .primary
+            .filter(|_| self.me.adopted() && self.me.role != Role::Primary);
+        let Some(id) = id else {
+            self.primary_last = None;
+            self.primary_left = None;
+            return;
+        };
+        let rx = self
+            .conns
+            .values()
+            .filter(|c| c.peer == Some(id) && c.obeying && !c.closing)
+            .map(|c| c.last_rx)
+            .max();
+        let known = self.primary_last.filter(|(p, _)| *p == id).map(|(_, t)| t);
+        if rx.is_none() && known.is_none() {
+            return;
+        }
+        let beacon = self.peers.get(&id).and_then(|p| p.heard);
+        let last = rx.max(known).max(beacon).unwrap_or(now).min(now);
+        self.primary_last = Some((id, last));
+        // Heard again well after it said it was leaving: it is back (a
+        // beacon already on its way when it left is not).
+        if self
+            .primary_left
+            .is_some_and(|(p, at)| p != id || last.saturating_duration_since(at) > LEFT_FOR)
+        {
+            self.primary_left = None;
+        }
+    }
+
+    /// What a backup knows for `failover::judge`.
+    fn failover_facts(&self, now: Instant) -> super::failover::Facts {
+        use super::failover::{Facts, Other, Says};
+        let primary = self.me.primary;
+        let mine = self.me.network;
+        let others: Vec<Other> = self
+            .peers
+            .values()
+            .filter(|p| {
+                Some(p.id) != primary
+                    && p.id != self.me.id
+                    && p.network.is_some()
+                    && p.network == mine
+                    && matches!(p.role, Role::Display | Role::Backup)
+            })
+            .map(|p| Other {
+                id: p.id,
+                backup: p.role == Role::Backup,
+                heard: p.heard.map(|t| now.saturating_duration_since(t)),
+                says: p
+                    .primary_ms
+                    .map_or(Says::Nothing, |ms| Says::Ago(Duration::from_millis(ms))),
+            })
+            .collect();
+        let known_unheard = self.sync.named.iter().any(|id| {
+            Some(*id) != primary
+                && *id != self.me.id
+                && self.peers.get(id).is_none_or(|p| p.heard.is_none())
+        });
+        let id = primary.unwrap_or(NodeId(0));
+        Facts {
+            me: self.me.id,
+            primary_quiet: self
+                .primary_last
+                .filter(|(p, _)| *p == id)
+                .map(|(_, t)| now.saturating_duration_since(t)),
+            primary_left: self.primary_left.is_some_and(|(p, _)| p == id),
+            clock_locked: self.clock.now().is_some_and(|n| n.locked),
+            show_from_primary: self.sync.show_from_primary,
+            others,
+            known_unheard,
+        }
+    }
+
+    /// A backup with automatic takeover on takes control by itself when the
+    /// primary has gone silent and nothing says it is only this computer's
+    /// link to it (`failover::judge`).
+    fn failover(&mut self, now: Instant) {
+        use super::failover::{Verdict, judge};
+        if !(self.me.on && self.me.adopted() && self.me.role == Role::Backup) {
+            self.verdict = None;
+            return;
+        }
+        let facts = self.failover_facts(now);
+        let verdict = judge(&self.sync.takeover, &facts);
+        let quiet = facts.primary_quiet.unwrap_or_default();
+        // Said in the log when it changes (not each tick of a wait).
+        let class = |v: Option<Verdict>| {
+            v.map(|v| match v {
+                Verdict::Behind(_) => Verdict::Behind(Duration::ZERO),
+                v => v,
+            })
+        };
+        if class(Some(verdict)) != class(self.verdict) {
+            let who = self.me.primary_name.clone().unwrap_or_default();
+            match verdict {
+                Verdict::Take | Verdict::Heard | Verdict::Off | Verdict::NeverHeard => {}
+                v => log::info!(
+                    "show network: automatic takeover: {} ({:.1} s quiet)",
+                    v.words(&who).unwrap_or_else(|| format!("{v:?}")),
+                    quiet.as_secs_f64()
+                ),
+            }
+        }
+        self.verdict = Some(verdict).filter(|v| *v != Verdict::Take);
+        if verdict == Verdict::Take {
+            log::warn!(
+                "show network: the primary ({}) hasn't been heard for {:.1} s and no computer \
+                 heard here hears it: this computer takes control by itself (automatic \
+                 takeover)",
+                self.me.primary_name.clone().unwrap_or_default(),
+                quiet.as_secs_f64()
+            );
+            self.take_control(now, Some(quiet));
+        }
+    }
+
+    /// Tell every computer this one has a session with that it is leaving on
+    /// purpose (`Msg::Leaving`), and give it a moment to go out.
+    fn say_leaving(&mut self) {
+        if self.net.is_none() || !self.me.on {
+            return;
+        }
+        let role = self.me.role;
+        let mut told = Vec::new();
+        for (id, c) in &self.conns {
+            if heeded(c, role) && c.session.send(&Msg::Leaving) {
+                told.push(*id);
+            }
+        }
+        if told.is_empty() {
+            return;
+        }
+        log::info!(
+            "show network: told {} computer{} this one is leaving",
+            told.len(),
+            if told.len() == 1 { "" } else { "s" }
+        );
+        let began = Instant::now();
+        while began.elapsed() < LEAVING_WAIT
+            && told
+                .iter()
+                .any(|c| self.conns.get(c).is_some_and(|c| c.session.queued()))
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A moment for the last frame to leave the socket.
+        std::thread::sleep(Duration::from_millis(50));
     }
 
     /// A primary starting: the computers it remembers, to be dialled at their
@@ -2525,6 +2824,7 @@ impl State {
                     .any(|c| c.obeying && !c.closing && c.peer == Some(id)),
                 quiet_secs: self.quiet_for(id, now),
             });
+        let quiet = following.as_ref().is_some_and(|f| f.quiet_secs.is_some());
         NetView {
             me: self.me.clone(),
             name: self.name(),
@@ -2547,6 +2847,21 @@ impl State {
                 .clone()
                 .filter(|_| self.me.role == Role::Primary),
             took_control_from_id: self.took_from_id.filter(|_| self.me.role == Role::Primary),
+            took: self.took.filter(|_| self.me.role == Role::Primary),
+            stepped_down: self
+                .stepped_down
+                .clone()
+                .filter(|_| self.me.role != Role::Primary),
+            takeover_held: self.verdict.filter(|_| quiet).and_then(|v| {
+                let name = self
+                    .me
+                    .primary
+                    .and_then(|id| self.peers.get(&id))
+                    .map(|p| p.name.clone())
+                    .or_else(|| self.me.primary_name.clone())
+                    .unwrap_or_else(|| "the primary".into());
+                v.words(&name)
+            }),
             adapters: self.adapters.clone(),
             twin: self
                 .twin_self

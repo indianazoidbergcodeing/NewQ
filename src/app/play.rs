@@ -536,7 +536,7 @@ impl App {
                     show_hash: self.play.have,
                     in_step: self.play.follower.in_step,
                     standing: self.play.standing(locked).map(|s| s.words().to_string()),
-                    start_at_login: false,
+                    ..Default::default()
                 }
             }
             NetMode::Primary => SyncFacts {
@@ -551,6 +551,10 @@ impl App {
             NetMode::Off => SyncFacts::default(),
         };
         facts.start_at_login = self.ui.start_at_login;
+        // Automatic takeover: the show's setting, once it is the primary's.
+        facts.takeover = self.show.takeover;
+        facts.show_from_primary = self.play.mode == NetMode::Follower && self.play.have.is_some();
+        facts.named = self.show.named_computers();
         self.net.set_sync(facts);
     }
 

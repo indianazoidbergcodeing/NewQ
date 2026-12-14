@@ -457,6 +457,7 @@ fn a_newq_of_another_protocol_is_named_and_not_spoken_to() {
         term: 0,
         on: true,
         system: String::new(),
+        primary_ms: None,
     };
     let udp = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     let began = Instant::now();
@@ -505,6 +506,7 @@ fn a_newq_of_another_protocol_is_named_and_not_spoken_to() {
             term: 0,
             nonce: 1,
             tcp_port: 0,
+            took: None,
         }))
         .unwrap();
         v["proto"] = (proto::PROTOCOL + 1).into();
@@ -1312,6 +1314,7 @@ fn an_adoption_that_cant_connect_says_why_on_the_row() {
         term: 0,
         on: true,
         system: "windows".into(),
+        primary_ms: None,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let beaconing = {
@@ -1397,6 +1400,7 @@ fn this_computers_identity_from_another_port_is_noticed_whatever_address_it_come
         term: 0,
         on: true,
         system: String::new(),
+        primary_ms: None,
     };
     let data = proto::encode_beacon(&beacon);
     let socks: Vec<UdpSocket> = ["127.0.0.1", "127.0.0.2"]
@@ -1578,6 +1582,7 @@ fn this_computers_identity_from_another_computer_on_the_same_port_is_a_twin() {
         term: 0,
         on: true,
         system: String::new(),
+        primary_ms: None,
     };
     let hear = |st: &mut State, ip: Ipv4Addr| {
         for _ in 0..5 {
@@ -1630,6 +1635,7 @@ fn raw_hello(id: NodeId, role: Role, network: Option<node::NetworkId>, name: Str
         term: 0,
         nonce: 1,
         tcp_port: 0,
+        took: None,
     })
 }
 
@@ -2534,4 +2540,83 @@ mod line_up {
             [1.0, 2.0, 9.0]
         );
     }
+}
+
+// ---- Automatic takeover (`net::failover`) over loopback ----
+
+/// What the app tells a backup that holds the primary's show with automatic
+/// takeover on (2 s of grace).
+fn automatic_facts() -> SyncFacts {
+    SyncFacts {
+        takeover: crate::net::failover::Takeover {
+            automatic: true,
+            grace_ms: 2000,
+        },
+        show_from_primary: true,
+        ..Default::default()
+    }
+}
+
+/// The primary stops without a word: the backup, which still hears the
+/// display (whose beacons say it doesn't hear the primary either), takes
+/// control by itself; the display follows it; the old primary, started again,
+/// steps down and says who took control and how.
+#[test]
+fn the_backup_takes_control_by_itself_when_the_primary_stops() {
+    let mut rig = Rig::new();
+    let (p, d, b) = primary_display_backup(&mut rig);
+    let (pid, bid) = (id_of(&p), id_of(&b));
+    let pdir = rig.dirs[0].clone();
+    b.set_sync(automatic_facts());
+    // Heard: nothing happens.
+    until(&b, "the backup to say it follows", |v| {
+        v.following.as_ref().is_some_and(|f| f.online)
+    });
+    assert!(!b.view().is_primary());
+    drop(p);
+    let bv = until(&b, "the backup to take control by itself", |v| v.is_primary());
+    let took = bv.took.expect("how it took control");
+    assert!(took.automatic);
+    assert!(took.quiet_ms > 2000, "{}", took.quiet_ms);
+    assert_eq!(bv.took_control_from_id, Some(pid));
+    until(&d, "the display to follow the new primary", |v| {
+        v.following
+            .as_ref()
+            .is_some_and(|f| f.id == bid && f.online)
+    });
+    let p = restart(pdir, rig.base);
+    let pv = until(&p, "the old primary to step down and say so", |v| {
+        v.me.role == Role::Backup && v.stepped_down.is_some()
+    });
+    let s = pv.stepped_down.clone().unwrap();
+    assert!(s.took.is_some_and(|t| t.automatic), "{s:?}");
+    assert_eq!(s.by, "Backup");
+    assert!(b.view().is_primary(), "no hand-back");
+}
+
+/// A primary that quits says so first (`Hub::leave`, `Msg::Leaving`): the
+/// backup doesn't take control for that silence.
+#[test]
+fn a_primary_that_quits_says_so_and_is_not_replaced() {
+    let mut rig = Rig::new();
+    let (p, _d, b) = primary_display_backup(&mut rig);
+    b.set_sync(automatic_facts());
+    until(&b, "the backup to say it follows", |v| {
+        v.following.as_ref().is_some_and(|f| f.online)
+    });
+    p.leave();
+    drop(p);
+    let bv = until(&b, "the backup to say the primary left", |v| {
+        v.takeover_held
+            .as_deref()
+            .is_some_and(|t| t.contains("closed NewQ"))
+    });
+    assert!(!bv.is_primary());
+    // Well past the grace time it still holds.
+    let bv = until(&b, "five seconds of silence", |v| {
+        v.following
+            .as_ref()
+            .is_some_and(|f| f.quiet_secs.is_some_and(|q| q >= 5))
+    });
+    assert!(!bv.is_primary(), "taken after the primary said it left");
 }

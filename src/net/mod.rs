@@ -8,6 +8,8 @@
 
 pub mod clock;
 pub mod discover;
+// Automatic takeover: the show's setting and the backup's rule (R7).
+pub mod failover;
 pub mod hub;
 // Line-up across the network: the primary's crosses on another computer's
 // projector, and their lease.

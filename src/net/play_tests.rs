@@ -64,6 +64,11 @@ enum Ev {
     StepDown(usize),
     /// A computer that died comes back from nothing, as a follower.
     Return(usize),
+    // ---- Automatic takeover (`net::failover`) ----
+    /// A computer's beacon, once a second.
+    Beacon(usize),
+    /// A computer says it is leaving (`Msg::Leaving`) and goes.
+    Leave(usize),
 }
 
 enum Wire {
@@ -72,6 +77,40 @@ enum Wire {
     Ack(u64, u64),
     State(Box<PlayState>),
     Outside(OutsideBeat),
+    /// A beacon: its term, whether it runs a show, and (a follower) how long
+    /// ago it last heard its primary.
+    Beacon {
+        term: u64,
+        leads: bool,
+        primary_ago: Option<f64>,
+    },
+    Leaving,
+}
+
+/// Automatic takeover in the simulated world: the backup judges by
+/// `failover::judge` from what it heard on the simulated network (every
+/// message, and beacons once a second), on the world's own clock.
+#[derive(Default)]
+struct Fail {
+    /// The show's setting; None: no beacons, nobody judges (the older tests).
+    setting: Option<crate::net::failover::Takeover>,
+    /// The computer that judges.
+    backup: usize,
+    /// heard[to][from]: when `to` last heard anything from `from` (true time).
+    heard: Vec<Vec<Option<f64>>>,
+    /// said[to][from]: what `from`'s last beacon said of its primary (s ago).
+    said: Vec<Vec<Option<f64>>>,
+    /// Who each computer heard say it was leaving.
+    left: Vec<Option<usize>>,
+    terms: Vec<u64>,
+    /// No message between these two in this span (true time).
+    cuts: Vec<(usize, usize, f64, f64)>,
+    /// When the backup took control by itself.
+    took_at: Option<f64>,
+    /// Every verdict the backup came to, in order, without repeats.
+    verdicts: Vec<crate::net::failover::Verdict>,
+    /// The old primary stepped down at this time.
+    stepped_down: Option<f64>,
 }
 
 struct Node {
@@ -195,6 +234,7 @@ struct World {
     audition: crate::audition::Audition,
     /// Commands put on the wire to any computer, in all.
     commands: usize,
+    fail: Fail,
 }
 
 fn frame(t: f64) -> i64 {
@@ -263,6 +303,86 @@ impl World {
             screen_log: vec![Vec::new(); followers + 1],
             audition: Default::default(),
             commands: 0,
+            fail: Fail::default(),
+        }
+    }
+
+    /// Automatic takeover with this setting, judged by computer `backup`:
+    /// every computer beacons once a second from now.
+    fn automatic(&mut self, now: f64, setting: crate::net::failover::Takeover, backup: usize) {
+        let n = self.nodes.len();
+        self.fail = Fail {
+            setting: Some(setting),
+            backup,
+            heard: vec![vec![None; n]; n],
+            said: vec![vec![None; n]; n],
+            left: vec![None; n],
+            terms: vec![1; n],
+            ..Fail::default()
+        };
+        for i in 0..n {
+            let at = now + self.rng.range(0.0, 1.0);
+            self.q.push(at, Ev::Beacon(i));
+        }
+    }
+
+    /// The computers that run a show (have a leader), alive.
+    fn leaders(&self) -> Vec<usize> {
+        (0..self.nodes.len())
+            .filter(|k| !self.dead[*k] && self.nodes[*k].leader.is_some())
+            .collect()
+    }
+
+    /// The backup's facts for `failover::judge` at true time `now`.
+    fn facts(&self, now: f64, i: usize) -> crate::net::failover::Facts {
+        use crate::net::failover::{Facts, Other, Says};
+        let f = &self.fail;
+        let p = self.primary;
+        let ago = |t: Option<f64>| t.map(|t| std::time::Duration::from_secs_f64((now - t).max(0.0)));
+        Facts {
+            me: id(i),
+            primary_quiet: ago(f.heard[i][p]),
+            primary_left: f.left[i] == Some(p),
+            clock_locked: self.nodes[i].est.as_ref().is_some_and(|e| e.locked()),
+            show_from_primary: true,
+            others: (0..self.nodes.len())
+                .filter(|k| *k != i && *k != p)
+                .map(|k| Other {
+                    id: id(k),
+                    backup: false,
+                    heard: ago(f.heard[i][k]),
+                    says: f.said[i][k].map_or(Says::Nothing, |s| {
+                        Says::Ago(std::time::Duration::from_secs_f64(s))
+                    }),
+                })
+                .collect(),
+            known_unheard: false,
+        }
+    }
+
+    /// The backup judges at each of its ticks, as the hub does each pass.
+    fn judge_takeover(&mut self, now: f64, i: usize) {
+        use crate::net::failover::{Verdict, judge};
+        let Some(setting) = self.fail.setting else {
+            return;
+        };
+        if i != self.fail.backup || self.dead[i] || self.nodes[i].follower.is_none() {
+            return;
+        }
+        let v = judge(&setting, &self.facts(now, i));
+        let class = match v {
+            Verdict::Behind(_) => Verdict::Behind(std::time::Duration::ZERO),
+            v => v,
+        };
+        if self.fail.verdicts.last() != Some(&class) {
+            self.fail.verdicts.push(class);
+        }
+        if v == Verdict::Take {
+            // As `node::take_control`: a term above any seen.
+            let term = self.fail.terms.iter().max().copied().unwrap_or(0) + 1;
+            self.fail.terms[i] = term;
+            self.fail.took_at = Some(now);
+            self.take_over(now, i, false);
         }
     }
 
@@ -279,6 +399,11 @@ impl World {
             .silence
             .is_some_and(|(who, a, b)| (who == to || who == from) && now >= a && now < b)
         {
+            return;
+        }
+        if self.fail.cuts.iter().any(|&(x, y, a, b)| {
+            ((x, y) == (from, to) || (y, x) == (from, to)) && now >= a && now < b
+        }) {
             return;
         }
         let Some(mut d) = link.delay(&mut self.rng) else {
@@ -338,8 +463,33 @@ impl World {
     }
 
     fn deliver(&mut self, now: f64, from: usize, to: usize, w: Wire) {
+        if !self.fail.heard.is_empty() && !self.dead[to] {
+            self.fail.heard[to][from] = Some(now);
+        }
         let show = &self.ts.show;
         match w {
+            Wire::Beacon {
+                term,
+                leads,
+                primary_ago,
+            } => {
+                if self.dead[to] {
+                    return;
+                }
+                self.fail.said[to][from] = primary_ago;
+                // A computer that runs the show hears one with a higher term
+                // that runs it too: it steps down (`node::judge`).
+                if leads && self.nodes[to].leader.is_some() && term > self.fail.terms[to] {
+                    self.fail.terms[to] = term;
+                    self.fail.stepped_down = Some(now);
+                    self.q.push(now, Ev::StepDown(to));
+                }
+            }
+            Wire::Leaving => {
+                if !self.dead[to] {
+                    self.fail.left[to] = Some(from);
+                }
+            }
             Wire::Clock(bytes) => match ClockMsg::decode(&bytes) {
                 Ok(ClockMsg::ClockAsk { seq, t1 }) => {
                     // Only the primary answers (an ask that reached a node
@@ -493,6 +643,36 @@ impl World {
                 self.sample(now);
             }
             Ev::TakeOver(i, kill) => self.take_over(now, i, kill),
+            Ev::Beacon(i) => {
+                self.q.push(now + 1.0, Ev::Beacon(i));
+                if self.dead[i] {
+                    return;
+                }
+                let leads = self.nodes[i].leader.is_some();
+                let p = self.primary;
+                let primary_ago = (!leads).then(|| {
+                    self.fail.heard[i][p].map_or(now, |t| now - t)
+                });
+                let term = self.fail.terms[i];
+                for to in (0..self.nodes.len()).filter(|k| *k != i) {
+                    self.send(
+                        now,
+                        i,
+                        to,
+                        Wire::Beacon {
+                            term,
+                            leads,
+                            primary_ago,
+                        },
+                    );
+                }
+            }
+            Ev::Leave(j) => {
+                for to in (0..self.nodes.len()).filter(|k| *k != j) {
+                    self.send(now, j, to, Wire::Leaving);
+                }
+                self.dead[j] = true;
+            }
             Ev::StepDown(j) => {
                 let n = &mut self.nodes[j];
                 // What it hadn't done yet it does now, as `app/play.rs` does
@@ -547,6 +727,7 @@ impl World {
         if self.dead[i] {
             return;
         }
+        self.judge_takeover(now, i);
         let followers: Vec<NodeId> = (0..self.nodes.len())
             .filter(|k| *k != i && !self.dead[*k])
             .map(id)
@@ -2464,4 +2645,159 @@ fn a_heartbeat_from_just_before_a_set_variant_cue_doesnt_switch_a_follower_back(
         assert_eq!(choices, vec![Some(fr)], "computer {k}");
         assert_eq!(e.choice_in(&w.ts.show, set), Some(fr), "computer {k}");
     }
+}
+
+// ---- Automatic takeover (`net::failover`), on the world's own clock ----
+
+fn takeover_on() -> crate::net::failover::Takeover {
+    crate::net::failover::Takeover {
+        automatic: true,
+        ..Default::default()
+    }
+}
+
+const GRACE: f64 = crate::net::failover::DEFAULT_GRACE_MS as f64 / 1000.0;
+
+/// Three computers playing (0 the primary, 1 the backup, 2 a display) with
+/// automatic takeover set as `setting`, judged by the backup.
+fn three_automatic(seed: u64, setting: crate::net::failover::Takeover) -> World {
+    let mut w = three_playing(seed);
+    w.automatic(5.0, setting, 1);
+    w.run(20.0);
+    assert!(all_have(&w, 20.0, true, Some(RunState::Running)));
+    assert_eq!(w.fail.took_at, None, "nothing taken while the primary plays");
+    assert_eq!(
+        w.fail.verdicts.last(),
+        Some(&crate::net::failover::Verdict::Heard)
+    );
+    w
+}
+
+/// The primary dies mid-show: the backup takes control by itself once it has
+/// been silent for longer than the grace time (not before), the cues playing
+/// on the display carry on without a jump or a correction, and there is one
+/// primary.
+#[test]
+fn the_backup_takes_control_by_itself_after_the_grace_time_and_nothing_jumps() {
+    let mut w = three_automatic(61, takeover_on());
+    w.dead[0] = true;
+    w.run(40.0);
+    let took = w.fail.took_at.expect("the backup took control");
+    // The last the backup heard of the primary (a message on its way when it
+    // died included).
+    let last = w.fail.heard[1][0].unwrap();
+    assert!(last <= 20.1, "{last}");
+    assert!(took - last > GRACE, "taken {:.3} s after the last word", took - last);
+    // The display's beacons come once a second: it is known not to hear the
+    // primary within a beacon or two of the grace.
+    assert!(took < 20.0 + GRACE + 2.5, "taken at {took}");
+    assert_eq!(w.primary, 1);
+    assert_eq!(w.leaders(), vec![1], "one primary");
+    assert!(all_have(&w, 40.0, true, Some(RunState::Running)));
+    assert!(w.worst <= 1, "{} frames apart at {}", w.worst, w.worst_at);
+    assert!(w.worst_gap < 1.0 / 60.0, "{} s", w.worst_gap);
+    // The display played on by its clock and had nothing to put right.
+    let f = w.nodes[2].follower.as_ref().unwrap();
+    assert_eq!(f.corrections, 0, "{:?}", f.corrected);
+    assert!(f.in_step);
+    assert!(w.jumps[2].is_empty(), "the display's cue jumped at {:?}", w.jumps[2]);
+    // The new primary runs the show: a seek is done everywhere.
+    w.acts(&[(41.0, Act::Seek(200.0))]);
+    w.skip = vec![(40.9, 41.5)];
+    w.run(50.0);
+    let key = TimelineKey::Group(w.ts.group);
+    for k in [1, 2] {
+        let pos = w.nodes[k].engine.timeline_clock(key).unwrap().1;
+        assert!(pos > 205.0 && pos < 215.0, "{k}: {pos}");
+    }
+}
+
+/// With the setting off (the default), a dead primary is left to the
+/// operator's Take control: the backup and the display play on.
+#[test]
+fn with_the_setting_off_the_backup_never_takes_control_by_itself() {
+    use crate::net::failover::{Takeover, Verdict};
+    let mut w = three_playing(62);
+    w.automatic(5.0, Takeover::default(), 1);
+    w.run(20.0);
+    w.dead[0] = true;
+    w.run(60.0);
+    assert_eq!(w.fail.took_at, None);
+    assert_eq!(w.fail.verdicts, vec![Verdict::Off]);
+    assert!(w.leaders().is_empty());
+    assert!(all_have(&w, 60.0, true, Some(RunState::Running)));
+}
+
+/// Only the link between the backup and the primary is cut: the display still
+/// hears the primary (and says so in its beacons), so the backup holds back:
+/// one primary.
+#[test]
+fn a_cut_between_backup_and_primary_alone_takes_nothing() {
+    use crate::net::failover::Verdict;
+    let mut w = three_automatic(63, takeover_on());
+    w.fail.cuts.push((0, 1, 20.0, f64::INFINITY));
+    w.run(60.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert!(
+        w.fail.verdicts.contains(&Verdict::OthersHear(id(2))),
+        "{:?}",
+        w.fail.verdicts
+    );
+    assert_eq!(w.primary, 0);
+    assert_eq!(w.leaders(), vec![0]);
+    // The primary still runs the display.
+    assert!(w.nodes[2].follower.as_ref().unwrap().in_step);
+}
+
+/// The backup loses the whole network (its own cable): it hears nobody, so it
+/// doesn't take control.
+#[test]
+fn a_backup_that_hears_nobody_takes_nothing() {
+    use crate::net::failover::Verdict;
+    let mut w = three_automatic(64, takeover_on());
+    w.silence = Some((1, 20.0, f64::INFINITY));
+    w.run(60.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert!(
+        w.fail.verdicts.contains(&Verdict::Isolated),
+        "{:?}",
+        w.fail.verdicts
+    );
+    assert_eq!(w.leaders(), vec![0]);
+}
+
+/// The primary says it is leaving (its NewQ quits): no takeover for that.
+#[test]
+fn a_primary_that_says_it_leaves_is_not_replaced() {
+    use crate::net::failover::Verdict;
+    let mut w = three_automatic(65, takeover_on());
+    w.q.push(20.0, Ev::Leave(0));
+    w.run(60.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert_eq!(w.fail.verdicts.last(), Some(&Verdict::Left));
+    assert!(all_have(&w, 60.0, true, Some(RunState::Running)));
+}
+
+/// The primary is cut off from everyone for a while: the backup takes control
+/// by itself; when the old primary is heard again it hears the higher term and
+/// steps down to be the backup. One primary, and control never goes back by
+/// itself.
+#[test]
+fn the_old_primary_returns_as_the_backup_and_control_stays() {
+    let mut w = three_automatic(66, takeover_on());
+    w.silence = Some((0, 20.0, 30.0));
+    w.run(29.0);
+    let took = w.fail.took_at.expect("taken while the primary was cut off");
+    assert!(took > 20.0 + GRACE - 0.3 && took < 30.0, "{took}");
+    // Two run a show for a moment, unheard by each other.
+    assert_eq!(w.primary, 1);
+    w.run(60.0);
+    let down = w.fail.stepped_down.expect("the old primary stepped down");
+    assert!((30.0..33.0).contains(&down), "{down}");
+    assert_eq!(w.leaders(), vec![1], "one primary");
+    assert!(w.nodes[0].follower.is_some(), "the old primary follows");
+    assert_eq!((w.fail.terms[0], w.fail.terms[1]), (2, 2), "the new term, obeyed");
+    assert_eq!(w.primary, 1, "no hand-back");
+    assert!(all_have(&w, 60.0, true, Some(RunState::Running)));
+    assert!(w.nodes[2].follower.as_ref().unwrap().in_step);
 }

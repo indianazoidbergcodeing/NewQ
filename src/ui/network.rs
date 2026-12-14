@@ -313,9 +313,135 @@ pub fn page(ui: &mut Ui, show: &mut Show, st: &mut UiState, actions: &mut Vec<Ac
     // The show's own settings for its display computers (a follower's come
     // from the primary).
     if !v.me.adopted() || v.is_primary() {
+        takeover(ui, show);
         display_cards(ui, show);
     }
     super::net_media::own(ui, st);
+}
+
+/// Automatic takeover (`net::failover`): whether a backup takes control by
+/// itself, and after how long a silence. The show's, so every computer has
+/// the same (a backup reads it from the show the primary sent).
+fn takeover(ui: &mut Ui, show: &mut Show) {
+    use crate::net::failover::{MAX_GRACE_MS, MIN_GRACE_MS};
+    let heading = super::settings::AUTOMATIC_TAKEOVER.heading();
+    section(ui, &heading, |ui| {
+        let t = &mut show.takeover;
+        let r = ui.checkbox(
+            &mut t.automatic,
+            "A backup takes control by itself when the primary stops",
+        );
+        note(ui, "takeover_auto", r.rect);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(t.automatic, |ui| {
+                ui.label("When the primary has been silent for");
+                let mut secs = t.grace().as_secs_f32();
+                let r = ui.add(
+                    egui::DragValue::new(&mut secs)
+                        .range(MIN_GRACE_MS as f32 / 1000.0..=MAX_GRACE_MS as f32 / 1000.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" s"),
+                );
+                note(ui, "takeover_grace", r.rect);
+                if r.changed() && secs.is_finite() {
+                    t.grace_ms = (secs * 1000.0).round() as u32;
+                }
+            });
+        });
+        hint(ui, TAKEOVER_WORDS);
+    });
+}
+
+/// What the setting does, in a few sentences (the page's hint).
+pub const TAKEOVER_WORDS: &str = "Off, only the operator's Take control on the backup makes it \
+     run the show. On, a backup that hasn't heard the primary for this long takes control by \
+     itself: what is playing carries on, the display computers follow it, and both computers \
+     say what happened and when. It holds back while a display computer still hears the \
+     primary (only the backup's own link to it is cut), while it hears no computer at all (its \
+     own cable is likely out), and when the primary closed NewQ or left the show network. \
+     Control never goes back by itself: the old primary, when it returns, is the backup. Saved \
+     in the show, so every computer has the same setting.";
+
+/// A time of day as this computer says it ("21:04:13"), from milliseconds
+/// since 1970.
+pub fn time_of_day(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms)
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// What happened in a takeover, said on both computers: on the primary that
+/// took control and on the old primary, now the backup (None elsewhere).
+/// Pure, for the tests.
+pub fn takeover_words(v: &NetView) -> Option<String> {
+    if v.is_primary() {
+        let took = v.took?;
+        let from = v.took_control_from.as_deref().unwrap_or("the primary");
+        return Some(if took.automatic {
+            format!(
+                "At {} this computer took control by itself (automatic takeover): {from} hadn't \
+                 been heard for {:.1} s. It runs the show now; {from} is the backup when it \
+                 returns.",
+                time_of_day(took.at_ms),
+                took.quiet_ms as f64 / 1000.0
+            )
+        } else {
+            format!(
+                "At {} this computer took control from {from} (Take control). It runs the show \
+                 now.",
+                time_of_day(took.at_ms)
+            )
+        });
+    }
+    let s = v.stepped_down.as_ref()?;
+    let how = if s.took.is_some_and(|t| t.automatic) {
+        " by itself (automatic takeover), when it hadn't heard this computer"
+    } else {
+        ""
+    };
+    let when = s.took.map_or(s.heard_ms, |t| t.at_ms);
+    Some(format!(
+        "{} took control at {}{how}. This computer had been the primary and is the backup now: \
+         {} runs the show. Control doesn't go back by itself (Take control here does it).",
+        s.by,
+        time_of_day(when),
+        s.by
+    ))
+}
+
+impl UiState {
+    /// The status bar's line after a takeover, on both computers
+    /// (`takeover_words`).
+    pub fn takeover_line(&self) -> Option<(String, String)> {
+        let words = takeover_words(&self.net)?;
+        let short = if self.net.is_primary() {
+            let took = self.net.took?;
+            let from = self.net.took_control_from.as_deref().unwrap_or("the primary");
+            format!(
+                "Show network: took control from {from} at {}{}",
+                time_of_day(took.at_ms),
+                if took.automatic { " (automatic)" } else { "" }
+            )
+        } else {
+            let s = self.net.stepped_down.as_ref()?;
+            format!(
+                "Show network: {} took control at {}{}: this computer is the backup",
+                s.by,
+                time_of_day(s.took.map_or(s.heard_ms, |t| t.at_ms)),
+                if s.took.is_some_and(|t| t.automatic) {
+                    " (automatic)"
+                } else {
+                    ""
+                }
+            )
+        };
+        Some((short, words))
+    }
 }
 
 /// What display computers' screens show when there is nothing to play: the
@@ -579,6 +705,10 @@ fn computers(ui: &mut Ui, show: &Show, v: &NetView, st: &mut UiState, actions: &
                 .color(Color32::from_rgb(220, 160, 40)),
             );
             note(ui, "took_control_note", r.rect);
+        }
+        if let Some(words) = takeover_words(v) {
+            let r = ui.label(RichText::new(words).color(Color32::from_rgb(220, 160, 40)));
+            note(ui, "takeover_note", r.rect);
         }
         if let Some((from, old)) = st.took_control_from() {
             let from = from.as_str();
@@ -1292,7 +1422,7 @@ pub fn locked(st: &UiState) -> bool {
 
 /// The line across the top of a follower's window: who runs the show, where
 /// this computer stands, and the one thing that can be done here.
-pub fn locked_banner(ui: &mut Ui, st: &mut UiState, actions: &mut Vec<Action>) {
+pub fn locked_banner(ui: &mut Ui, show: &Show, st: &mut UiState, actions: &mut Vec<Action>) {
     let net = st.net.clone();
     let v = &*net;
     let who = v
@@ -1326,6 +1456,28 @@ pub fn locked_banner(ui: &mut Ui, st: &mut UiState, actions: &mut Vec<Action>) {
             ui.label(RichText::new(s).weak());
         }
     });
+    // ---- Automatic takeover (`net::failover`) ----
+    // This computer was the primary until another took control.
+    if let Some(words) = takeover_words(v) {
+        let r = ui.label(RichText::new(words).color(Color32::from_rgb(220, 160, 40)));
+        note(ui, "stepped_down", r.rect);
+    }
+    if v.me.role == Role::Backup {
+        if let Some(held) = &v.takeover_held {
+            let r = ui.label(RichText::new(held).color(Color32::from_rgb(220, 160, 40)));
+            note(ui, "takeover_held", r.rect);
+        } else if show.takeover.automatic {
+            let r = ui.label(
+                RichText::new(format!(
+                    "Automatic takeover is on: if {who} is silent for {:.1} s, this computer \
+                     takes control by itself.",
+                    show.takeover.grace().as_secs_f32()
+                ))
+                .weak(),
+            );
+            note(ui, "takeover_on", r.rect);
+        }
+    }
     // A test the primary runs (every test plays on every computer).
     if st.following_test {
         let r = ui.label(

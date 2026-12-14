@@ -1625,7 +1625,7 @@ pub fn draw(ui: &mut Ui, show: &mut Show, engine: &mut Engine, st: &mut UiState)
         st.json_stale = true;
     }
     if locked {
-        egui::Panel::top("net_locked").show(ui, |ui| network::locked_banner(ui, st, &mut actions));
+        egui::Panel::top("net_locked").show(ui, |ui| network::locked_banner(ui, show, st, &mut actions));
         ui.disable();
     }
     egui::Panel::top("menu").show(ui, |ui| menu_bar(ui, show, st, &mut actions));
@@ -2666,6 +2666,10 @@ fn status_chips(show: &Show, engine: &Engine, st: &UiState) -> (Vec<StatusChip>,
                 away.join(", ")
             ),
         ));
+    }
+    // A takeover, on the computer that took control and on the old primary.
+    if let Some((line, words)) = st.takeover_line() {
+        news.push(StatusChip::new(Level::Warning, "⚠", line, words));
     }
     // Sound left with the primary this computer took control from.
     if let Some(line) = st.sound_after_takeover_line(show) {

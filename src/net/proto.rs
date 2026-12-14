@@ -54,6 +54,24 @@ pub struct Hello {
     /// holds, whatever beacons say (a second NewQ with the same identity).
     #[serde(default)]
     pub tcp_port: u16,
+    /// A primary that took control (stage 5): how and when, for the old
+    /// primary to say once it steps down. Unwritten otherwise; an older
+    /// NewQ neither sends nor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<Took>,
+}
+
+/// How a primary came to take control (`Hello::took`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Took {
+    /// By itself (`net::failover`), not by the operator's press.
+    pub automatic: bool,
+    /// When, in milliseconds since 1970 (UTC): each computer says it in its
+    /// own time of day.
+    pub at_ms: i64,
+    /// How long the primary had been silent then (automatic only).
+    pub quiet_ms: u64,
 }
 
 /// What one computer tells another about itself, every second and on a change
@@ -330,6 +348,11 @@ pub enum Msg {
     /// primary's crosses for a projector another computer drives, and that
     /// computer's `Seen`. An older NewQ reads it as `Unknown`.
     LineUp(Box<super::lineup::LineUpMsg>),
+    /// The sender is leaving on purpose (its NewQ quits, or it is switched
+    /// out of the show network): a backup doesn't take control by itself
+    /// for this silence (`net::failover`). An older NewQ reads it as
+    /// `Unknown`.
+    Leaving,
     /// A message a later NewQ of the same protocol sent, unknown here.
     #[serde(other)]
     Unknown,
@@ -492,6 +515,12 @@ pub struct Beacon {
     /// Its operating system (`std::env::consts::OS`; empty from an older
     /// NewQ), for what the page says when it can't be reached.
     pub system: String,
+    /// A computer that follows a primary: how long ago it last heard it, in
+    /// milliseconds (since it started, when it hasn't). A backup reads it
+    /// before it takes control by itself (`net::failover`). Unwritten
+    /// otherwise; None from an older NewQ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_ms: Option<u64>,
 }
 
 /// What starts every beacon datagram.
@@ -529,6 +558,7 @@ mod tests {
             term: 2,
             nonce: 77,
             tcp_port: 47821,
+            took: None,
         }
     }
 
@@ -655,6 +685,42 @@ mod tests {
             ..hello()
         }));
         assert!(long.len() < HELLO_MAX / 8, "{}", long.len());
+        // With a takeover's note too.
+        let took = encode(&Msg::Hello(Hello {
+            took: Some(Took {
+                automatic: true,
+                at_ms: i64::MAX,
+                quiet_ms: u64::MAX,
+            }),
+            ..hello()
+        }));
+        assert!(took.len() < HELLO_MAX / 8, "{}", took.len());
+    }
+
+    /// What automatic takeover adds (`Msg::Leaving`, `Hello::took`,
+    /// `Beacon::primary_ms`) is read leniently both ways and unwritten unset.
+    #[test]
+    fn what_automatic_takeover_adds_is_lenient_and_unwritten_unset() {
+        let json = serde_json::to_string(&Msg::Hello(hello())).unwrap();
+        assert!(!json.contains("took"), "{json}");
+        // A beacon without it (as an older NewQ's) reads with None.
+        let b = encode_beacon(&Beacon {
+            id: NodeId(5),
+            ..Beacon::default()
+        });
+        assert!(!String::from_utf8_lossy(&b).contains("primary_ms"));
+        assert_eq!(decode_beacon(&b).unwrap().primary_ms, None);
+        let b = encode_beacon(&Beacon {
+            id: NodeId(5),
+            primary_ms: Some(1500),
+            ..Beacon::default()
+        });
+        assert_eq!(decode_beacon(&b).unwrap().primary_ms, Some(1500));
+        let leaving = serde_json::to_string(&Msg::Leaving).unwrap();
+        assert_eq!(decode(leaving.as_bytes()).unwrap(), Msg::Leaving);
+        // A later Took's unknown fields are passed by.
+        let t: Took = serde_json::from_str(r#"{"automatic":true,"why":"quorum"}"#).unwrap();
+        assert!(t.automatic);
     }
 
     /// Values a later NewQ may add inside a known message (a kind of network
@@ -882,6 +948,7 @@ mod tests {
             term: 1,
             on: true,
             system: "windows".into(),
+            primary_ms: None,
         };
         let data = encode_beacon(&b);
         assert!(data.len() < MAX_BEACON);
