@@ -948,7 +948,8 @@ mod tests {
             term: 1,
             on: true,
             system: "windows".into(),
-            primary_ms: None,
+            // The largest it says (a follower long without its primary).
+            primary_ms: Some(u64::MAX),
         };
         let data = encode_beacon(&b);
         assert!(data.len() < MAX_BEACON);

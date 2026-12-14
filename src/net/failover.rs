@@ -16,13 +16,22 @@
 //!   `proto::Msg::Leaving`);
 //! - the primary has been silent for longer than the grace time;
 //! - it still hears some other computer of the network (else its own cable is
-//!   out), unless there is none;
-//! - no computer it hears has heard the primary within the grace time (each
-//!   says when it last did in its beacon, `Beacon::primary_ms`): else only the
-//!   link between this backup and the primary is cut, and taking control would
-//!   make two primaries;
+//!   out), unless there is none: with only the primary and the backup, a
+//!   pulled backup cable looks like a dead primary and the backup takes
+//!   control (the owner's ruling: else the feature is no use to a two-computer
+//!   rig; when they meet again the backup's control stands, by the term);
+//! - every computer it hears said, in its last beacon (`Beacon::primary_ms`),
+//!   that it hasn't heard the primary for longer than the grace time. A last
+//!   word of "I hear it", however old, holds it back (else only the link
+//!   between this backup and the primary is cut, and taking control would
+//!   make two primaries); so does an older NewQ, which says nothing;
+//! - it hears no other primary of a term at or above its own (another backup
+//!   took control first: this one is about to follow it);
 //! - with several backups, those with a lower id it hears go first
 //!   (`STAGGER` each), so one takes control and the others follow it.
+//!
+//! `would_hold` is what holds a takeover back whatever happens to the
+//! primary, for the backup's banner while the primary is still heard.
 //!
 //! The takeover is the same as the operator's Take control (`hub::State::
 //! take_control`): the term rules, the displays following and the old primary
@@ -36,7 +45,7 @@ use std::time::Duration;
 /// come once a second, so three seconds survive one or two lost.
 pub const DEFAULT_GRACE_MS: u32 = 3000;
 /// The least and most grace time used, whatever a file says.
-pub const MIN_GRACE_MS: u32 = 2000;
+pub const MIN_GRACE_MS: u32 = 3000;
 pub const MAX_GRACE_MS: u32 = 30_000;
 /// A second backup waits this much longer than the first (by id), a third
 /// twice as long, so the first has taken control before the next would.
@@ -97,12 +106,17 @@ pub struct Other {
     /// Since this computer last heard it (None: not in this run).
     pub heard: Option<Duration>,
     pub says: Says,
+    /// It says it runs the show (its beacon), with this term.
+    pub primary: bool,
+    pub term: u64,
 }
 
 /// What a backup knows at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     pub me: NodeId,
+    /// The term this computer follows.
+    pub term: u64,
     /// Since the primary was last heard (a session's message or a beacon).
     /// None: not heard in this run.
     pub primary_quiet: Option<Duration>,
@@ -138,9 +152,18 @@ pub enum Verdict {
     Heard,
     /// This computer hears none of the others: its own cable is likely out.
     Isolated,
-    /// This computer, which it hears, hears the primary (or may: an older
-    /// NewQ): only the link to the primary is cut.
+    /// A computer the show gives a display or sound to hasn't been heard in
+    /// this run (`would_hold`; `judge` says `Isolated` when it hears nobody).
+    NamedUnheard,
+    /// This computer, which it hears, last said it hears the primary: only
+    /// the link to the primary is cut.
     OthersHear(NodeId),
+    /// This computer runs an older NewQ, which can't say whether it hears
+    /// the primary.
+    Older(NodeId),
+    /// This computer, which it hears, runs the show with a term at or above
+    /// this one's: another backup took control.
+    NewerPrimary(NodeId),
     /// Another backup goes first: this long more.
     Behind(Duration),
     /// Take control now.
@@ -165,27 +188,28 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
         return Verdict::Left;
     }
     let grace = setting.grace();
-    if quiet <= grace {
-        return Verdict::Heard;
-    }
     let heard: Vec<&Other> = f
         .others
         .iter()
         .filter(|o| o.heard.is_some_and(|h| h <= grace))
         .collect();
+    if let Some(o) = heard.iter().find(|o| o.primary && o.term >= f.term) {
+        return Verdict::NewerPrimary(o.id);
+    }
+    if quiet <= grace {
+        return Verdict::Heard;
+    }
     // Computers it knew of in this run, none heard now: it is cut off.
     if heard.is_empty() && (f.known_unheard || f.others.iter().any(|o| o.heard.is_some())) {
         return Verdict::Isolated;
     }
     for o in &heard {
-        let hears = match o.says {
-            Says::Nothing => true,
-            // When it last heard the primary, as of now (its word is as old
-            // as `heard`).
-            Says::Ago(d) => d + o.heard.unwrap_or_default() <= grace,
-        };
-        if hears {
-            return Verdict::OthersHear(o.id);
+        match o.says {
+            Says::Nothing => return Verdict::Older(o.id),
+            // Its last word: an old "I hear it" is never read as "I don't"
+            // (its beacons may be what is lost).
+            Says::Ago(d) if d <= grace => return Verdict::OthersHear(o.id),
+            Says::Ago(_) => {}
         }
     }
     let ahead = heard.iter().filter(|o| o.backup && o.id < f.me).count() as u32;
@@ -196,29 +220,79 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
     Verdict::Take
 }
 
+/// What would hold a takeover back however the primary went, while it is
+/// still heard: so the backup's banner never promises one that can't happen.
+/// None: nothing would (or the setting is off).
+pub fn would_hold(setting: &Takeover, f: &Facts) -> Option<Verdict> {
+    if !setting.automatic {
+        return None;
+    }
+    if f.primary_quiet.is_none() {
+        return Some(Verdict::NeverHeard);
+    }
+    if !f.clock_locked {
+        return Some(Verdict::NoClock);
+    }
+    if !f.show_from_primary {
+        return Some(Verdict::NoShow);
+    }
+    if f.known_unheard {
+        return Some(Verdict::NamedUnheard);
+    }
+    let grace = setting.grace();
+    f.others
+        .iter()
+        .find(|o| o.says == Says::Nothing && o.heard.is_some_and(|h| h <= grace))
+        .map(|o| Verdict::Older(o.id))
+}
+
 impl Verdict {
-    /// What the backup's banner says while the primary is quiet and this
-    /// computer doesn't take control (None: nothing to say).
-    pub fn words(&self, primary: &str) -> Option<String> {
+    /// Why, in a few words (`other`: the name of the computer it is about).
+    fn reason(&self, primary: &str, other: &str) -> Option<String> {
         Some(match self {
+            Verdict::NeverHeard => {
+                format!("this computer hasn't heard {primary} since NewQ started here")
+            }
+            Verdict::NoClock => "this computer's clock isn't in step yet".into(),
+            Verdict::NoShow => format!("{primary}'s show hasn't reached this computer yet"),
             Verdict::Isolated => format!(
-                "Automatic takeover is held: this computer hears none of the others, so its own \
-                 network connection may be the trouble, not {primary}."
+                "this computer hears none of the others, so its own network connection may be \
+                 the trouble, not {primary}"
             ),
-            Verdict::OthersHear(_) => format!(
-                "Automatic takeover is held: another computer of the show still hears {primary} \
-                 (or runs an older NewQ that can't say whether it does)."
-            ),
-            Verdict::Left => format!("{primary} closed NewQ or left the show network."),
-            Verdict::NoClock => {
-                "Automatic takeover is held: this computer's clock isn't in step yet.".into()
+            Verdict::NamedUnheard => {
+                "a computer the show gives a display or sound to hasn't been heard".into()
             }
-            Verdict::NoShow => {
-                "Automatic takeover is held: the primary's show hasn't reached this computer."
-                    .into()
+            Verdict::OthersHear(_) => format!("{other} still hears {primary}"),
+            Verdict::Older(_) => {
+                format!("{other} runs an older NewQ, which can't say whether it hears {primary}")
             }
+            Verdict::NewerPrimary(_) => format!("{other} has taken control"),
             _ => return None,
         })
+    }
+
+    /// What the backup's banner says while the primary is quiet and this
+    /// computer doesn't take control (None: nothing to say).
+    pub fn words(&self, primary: &str, other: &str) -> Option<String> {
+        if *self == Verdict::Left {
+            return Some(format!("{primary} closed NewQ or left the show network."));
+        }
+        self.reason(primary, other)
+            .map(|r| format!("Automatic takeover is held: {r}."))
+    }
+
+    /// What the banner says while the primary is heard (`would_hold`).
+    pub fn standing_words(&self, primary: &str, other: &str) -> Option<String> {
+        self.reason(primary, other)
+            .map(|r| format!("Automatic takeover is on, but it would hold back: {r}."))
+    }
+
+    /// The computer it is about, if any.
+    pub fn about(&self) -> Option<NodeId> {
+        match self {
+            Verdict::OthersHear(id) | Verdict::Older(id) | Verdict::NewerPrimary(id) => Some(*id),
+            _ => None,
+        }
     }
 }
 
@@ -251,6 +325,8 @@ mod tests {
             backup: false,
             heard: Some(Duration::from_secs_f64(heard)),
             says: Says::Ago(Duration::from_secs_f64(says)),
+            primary: false,
+            term: 1,
         }
     }
 
@@ -263,6 +339,7 @@ mod tests {
             grace_ms: ms,
         };
         assert_eq!(t(0).grace(), Duration::from_millis(MIN_GRACE_MS as u64));
+        assert_eq!(t(2000).grace(), 3 * S, "three seconds at least");
         assert_eq!(
             t(u32::MAX).grace(),
             Duration::from_millis(MAX_GRACE_MS as u64)
@@ -299,15 +376,22 @@ mod tests {
         let mut f = ready(10.0);
         f.others = vec![display(7, 0.5, 0.2)];
         assert_eq!(judge(&on(), &f), Verdict::OthersHear(NodeId(7)));
-        // It says it hasn't for 2.6 s, half a second ago: 3.1 s now.
+        // Its last word, 2.9 s old, said it heard the primary 0.2 s before:
+        // an old "I hear it" is never read as "I don't" (its beacons may be
+        // what is lost).
+        f.others = vec![display(7, 2.9, 0.2)];
+        assert_eq!(judge(&on(), &f), Verdict::OthersHear(NodeId(7)));
         f.others = vec![display(7, 0.5, 2.6)];
+        assert_eq!(judge(&on(), &f), Verdict::OthersHear(NodeId(7)));
+        // It says itself it hasn't heard it for longer than the grace.
+        f.others = vec![display(7, 0.5, 3.1)];
         assert_eq!(judge(&on(), &f), Verdict::Take);
         // An older NewQ says nothing: held, to be safe.
         f.others = vec![Other {
             says: Says::Nothing,
             ..display(7, 0.5, 0.0)
         }];
-        assert_eq!(judge(&on(), &f), Verdict::OthersHear(NodeId(7)));
+        assert_eq!(judge(&on(), &f), Verdict::Older(NodeId(7)));
     }
 
     #[test]
@@ -339,6 +423,14 @@ mod tests {
             judge(&on(), &f),
             Verdict::Behind(Duration::from_millis(1500))
         );
+        // It took control (its beacon says it runs the show, a term up): this
+        // one holds, however long the old primary is quiet.
+        f.others[0].primary = true;
+        f.others[0].term = 2;
+        f.term = 1;
+        f.primary_quiet = Some(Duration::from_secs(60));
+        assert_eq!(judge(&on(), &f), Verdict::NewerPrimary(NodeId(2)));
+        f.others[0].primary = false;
         f.primary_quiet = Some(Duration::from_secs_f64(5.1));
         f.others[0].says = Says::Ago(Duration::from_secs_f64(4.8));
         assert_eq!(judge(&on(), &f), Verdict::Take);
@@ -347,6 +439,41 @@ mod tests {
         f.primary_quiet = Some(Duration::from_secs_f64(3.5));
         f.others[0].says = Says::Ago(Duration::from_secs_f64(3.2));
         assert_eq!(judge(&on(), &f), Verdict::Take);
+    }
+
+    #[test]
+    fn what_would_hold_a_takeover_back_is_said_while_the_primary_is_heard() {
+        let mut f = ready(0.2);
+        assert_eq!(would_hold(&Takeover::default(), &f), None);
+        assert_eq!(would_hold(&on(), &f), None);
+        f.known_unheard = true;
+        assert_eq!(would_hold(&on(), &f), Some(Verdict::NamedUnheard));
+        f.known_unheard = false;
+        f.others = vec![Other {
+            says: Says::Nothing,
+            ..display(7, 0.5, 0.0)
+        }];
+        assert_eq!(would_hold(&on(), &f), Some(Verdict::Older(NodeId(7))));
+        f.others.clear();
+        f.show_from_primary = false;
+        assert_eq!(would_hold(&on(), &f), Some(Verdict::NoShow));
+        f.clock_locked = false;
+        assert_eq!(would_hold(&on(), &f), Some(Verdict::NoClock));
+        f.primary_quiet = None;
+        assert_eq!(would_hold(&on(), &f), Some(Verdict::NeverHeard));
+        for v in [
+            Verdict::NeverHeard,
+            Verdict::NoClock,
+            Verdict::NoShow,
+            Verdict::NamedUnheard,
+            Verdict::Older(NodeId(7)),
+        ] {
+            let w = v.standing_words("Booth", "Left").unwrap();
+            assert!(
+                w.starts_with("Automatic takeover is on, but it would hold back"),
+                "{w}"
+            );
+        }
     }
 
     #[test]

@@ -2778,21 +2778,25 @@ never copy media by hand, and nothing waits for it.
   it. Taking control is by the operator's press unless automatic takeover is on.
 - **Automatic takeover** (*Settings ▸ Show network ▸ Automatic takeover*, off
   unless ticked; saved in the show, so every computer has the same setting): a
-  backup that hasn't heard the primary for the grace time (3 s unless set, 2 to
+  backup that hasn't heard the primary for the grace time (3 s unless set, 3 to
   30 s) takes control by itself, exactly as *Take control* does: what plays
   carries on without a jump and every computer follows it. It holds back while
-  a display computer it hears still hears the primary (only the backup's own
-  link to the primary is cut), while it hears no other computer at all (its own
-  cable is likely out), in its first moments before it has heard the primary,
-  and when the primary closed NewQ or left the show network on purpose. The
-  backup's banner says why it holds back. After a takeover the new primary's
+  a display computer it hears last said it still hears the primary (only the
+  backup's own link to the primary is cut), while it hears no other computer at
+  all (its own cable is likely out), before it has heard the primary since
+  start-up, when another backup has already taken control, and when the
+  primary was closed or left the show network on purpose. **With only two
+  computers** (a primary and a backup, no display computers) a pulled backup
+  cable can't be told from a dead primary: the backup takes control, and when
+  the two meet again the backup's control stands. The backup's banner says
+  when something would hold a takeover back. After a takeover the new primary's
   status bar and *Show network* page say when it took control and why, and the
   old primary, when it returns, steps down to be the backup and says who took
   control, when and that it was automatic; the log has it too. Control never
   goes back by itself: *Take control* on the old primary does that. With
   several backups, the one first in line takes control and the others follow
-  it. A computer with an older NewQ that can't say whether it hears the primary
-  holds a takeover back.
+  it. A computer with an older NewQ, which can't say whether it hears the
+  primary, holds a takeover back.
 - **A primary remembers its computers** (with their addresses) and finds them
   again after a restart, even where the network drops announcements. *Forget*
   on an offline computer's row stops looking for one that is gone for good.

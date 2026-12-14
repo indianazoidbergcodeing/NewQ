@@ -60,6 +60,9 @@ pub(super) struct Playing {
     // A follower's show, as taken.
     assembly: ShowAssembly,
     have: Option<u64>,
+    /// A show was taken from the primary in this run (automatic takeover is
+    /// armed by it, also while an edit's newer show is on its way).
+    took_this_run: bool,
     told: Option<Instant>,
     /// The primary asked for NewQ to start again.
     pub restart: bool,
@@ -392,6 +395,7 @@ impl App {
         self.ui.took_synced_show(&self.show, &mut self.engine);
         self.ui.check_media(&self.show);
         self.play.have = Some(hash);
+        self.play.took_this_run = true;
         // A show that isn't a test's while measuring: the test is over on
         // the primary (its `End` was lost on the way).
         if self.play.measure.running().is_some()
@@ -557,7 +561,7 @@ impl App {
         facts.takeover = self.show.takeover;
         facts.show_from_primary = self.play.mode == NetMode::Follower
             && self.play.have.is_some()
-            && self.play.follower.primary_show == self.play.have;
+            && (self.play.took_this_run || self.play.follower.primary_show == self.play.have);
         facts.named = self.show.named_computers();
         self.net.set_sync(facts);
     }

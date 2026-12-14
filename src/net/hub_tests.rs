@@ -2609,6 +2609,13 @@ fn a_primary_that_quits_says_so_and_is_not_replaced() {
         v.following.as_ref().is_some_and(|f| f.online)
     });
     p.leave();
+    // Its NewQ takes a while to close (streams, recordings): its hub pings
+    // on for longer than the grace, then stops without another word.
+    until(&b, "the backup still following", |v| {
+        v.following.as_ref().is_some_and(|f| f.online)
+    });
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(b.view().following.as_ref().is_some_and(|f| f.online));
     drop(p);
     let bv = until(&b, "the backup to say the primary left", |v| {
         v.takeover_held
@@ -2623,4 +2630,29 @@ fn a_primary_that_quits_says_so_and_is_not_replaced() {
             .is_some_and(|f| f.quiet_secs.is_some_and(|q| q >= 5))
     });
     assert!(!bv.is_primary(), "taken after the primary said it left");
+}
+
+/// A backup that stalled (its hub's passes over `STALL_GAP` apart) counts the
+/// primary's silence from the moment it goes on, not from before the stall:
+/// what the primary sent meanwhile may not have been read yet.
+#[test]
+fn a_backup_that_stalled_counts_the_silence_again() {
+    let mut rig = Rig::new();
+    let cfg = rig.cfg("Stalled");
+    let me = node::load(&cfg.dir);
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let (out, _events) = crossbeam_channel::unbounded();
+    let mut s = State::new(cfg, me, tx, out);
+    let t0 = Instant::now();
+    let pid = NodeId(77);
+    s.last_pass = Some(t0);
+    s.primary_last = Some((pid, t0));
+    // A pass a tenth of a second on: nothing changes.
+    let t1 = t0 + Duration::from_millis(100);
+    s.mind_stall(t1);
+    assert_eq!(s.primary_last, Some((pid, t0)));
+    // Five seconds stalled: the silence counts from now.
+    let t2 = t1 + Duration::from_secs(5);
+    s.mind_stall(t2);
+    assert_eq!(s.primary_last, Some((pid, t2)));
 }

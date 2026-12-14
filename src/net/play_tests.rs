@@ -69,6 +69,11 @@ enum Ev {
     Beacon(usize),
     /// A computer says it is leaving (`Msg::Leaving`) and goes.
     Leave(usize),
+    /// A computer follows this primary, of this term, from now (its session
+    /// with it is made: `Fail::adopt_delay` after its beacon was heard).
+    Adopt(usize, usize, u64),
+    /// A computer that stalled goes on (`Fail::frozen`).
+    Thaw(usize),
 }
 
 enum Wire {
@@ -94,8 +99,21 @@ enum Wire {
 struct Fail {
     /// The show's setting; None: no beacons, nobody judges (the older tests).
     setting: Option<crate::net::failover::Takeover>,
-    /// The computer that judges.
-    backup: usize,
+    /// The computers that judge (backups).
+    backups: Vec<usize>,
+    /// The primary each computer follows (its own idea, not the world's).
+    follows: Vec<usize>,
+    /// What `from`'s last beacon heard by `to` said: its term and whether it
+    /// runs a show.
+    beacon_of: Vec<Vec<Option<(u64, bool)>>>,
+    /// How long after hearing a newer primary's beacon a computer follows it
+    /// (the new primary's session with it being made).
+    adopt_delay: f64,
+    /// Being made to follow (`Ev::Adopt` on its way).
+    adopting: Vec<bool>,
+    /// This computer stalls in this span (true time): no ticks, nothing
+    /// sent, what comes to it waits until it goes on.
+    frozen: Option<(usize, f64, f64)>,
     /// heard[to][from]: when `to` last heard anything from `from` (true time).
     heard: Vec<Vec<Option<f64>>>,
     /// said[to][from]: what `from`'s last beacon said of its primary (s ago).
@@ -105,8 +123,10 @@ struct Fail {
     terms: Vec<u64>,
     /// No message between these two in this span (true time).
     cuts: Vec<(usize, usize, f64, f64)>,
-    /// When the backup took control by itself.
+    /// When the first backup took control by itself.
     took_at: Option<f64>,
+    /// Every backup that took control by itself.
+    took: Vec<usize>,
     /// Every verdict the backup came to, in order, without repeats.
     verdicts: Vec<crate::net::failover::Verdict>,
     /// The old primary stepped down at this time.
@@ -257,6 +277,10 @@ impl World {
                 offset: 1000.0 + 7.9,
                 ppm: -25.0,
             },
+            NodeClock {
+                offset: 1000.0 - 1.3,
+                ppm: 12.0,
+            },
         ];
         let nodes: Vec<Node> = (0..=followers)
             .map(|i| Node::new(clocks[i], i == 0, &mut rng))
@@ -310,10 +334,23 @@ impl World {
     /// Automatic takeover with this setting, judged by computer `backup`:
     /// every computer beacons once a second from now.
     fn automatic(&mut self, now: f64, setting: crate::net::failover::Takeover, backup: usize) {
+        self.automatic_with(now, setting, &[backup]);
+    }
+
+    /// As `automatic`, with several backups.
+    fn automatic_with(
+        &mut self,
+        now: f64,
+        setting: crate::net::failover::Takeover,
+        backups: &[usize],
+    ) {
         let n = self.nodes.len();
         self.fail = Fail {
             setting: Some(setting),
-            backup,
+            backups: backups.to_vec(),
+            follows: vec![self.primary; n],
+            beacon_of: vec![vec![None; n]; n],
+            adopting: vec![false; n],
             heard: vec![vec![None; n]; n],
             said: vec![vec![None; n]; n],
             left: vec![None; n],
@@ -324,6 +361,13 @@ impl World {
             let at = now + self.rng.range(0.0, 1.0);
             self.q.push(at, Ev::Beacon(i));
         }
+    }
+
+    /// Computer `i` is stalled at true time `now`.
+    fn frozen(&self, i: usize, now: f64) -> bool {
+        self.fail
+            .frozen
+            .is_some_and(|(who, a, b)| who == i && now >= a && now < b)
     }
 
     /// The computers that run a show (have a leader), alive.
@@ -337,24 +381,34 @@ impl World {
     fn facts(&self, now: f64, i: usize) -> crate::net::failover::Facts {
         use crate::net::failover::{Facts, Other, Says};
         let f = &self.fail;
-        let p = self.primary;
+        let p = f.follows[i];
         let ago =
             |t: Option<f64>| t.map(|t| std::time::Duration::from_secs_f64((now - t).max(0.0)));
         Facts {
             me: id(i),
+            term: f.terms[i],
             primary_quiet: ago(f.heard[i][p]),
             primary_left: f.left[i] == Some(p),
             clock_locked: self.nodes[i].est.as_ref().is_some_and(|e| e.locked()),
             show_from_primary: true,
             others: (0..self.nodes.len())
                 .filter(|k| *k != i && *k != p)
-                .map(|k| Other {
-                    id: id(k),
-                    backup: false,
-                    heard: ago(f.heard[i][k]),
-                    says: f.said[i][k].map_or(Says::Nothing, |s| {
-                        Says::Ago(std::time::Duration::from_secs_f64(s))
-                    }),
+                .map(|k| {
+                    let (term, leads) = f.beacon_of[i][k].unwrap_or((0, false));
+                    Other {
+                        id: id(k),
+                        backup: f.backups.contains(&k),
+                        heard: ago(f.heard[i][k]),
+                        says: if leads {
+                            Says::Ago(std::time::Duration::MAX)
+                        } else {
+                            f.said[i][k].map_or(Says::Nothing, |s| {
+                                Says::Ago(std::time::Duration::from_secs_f64(s))
+                            })
+                        },
+                        primary: leads,
+                        term,
+                    }
                 })
                 .collect(),
             known_unheard: false,
@@ -367,7 +421,7 @@ impl World {
         let Some(setting) = self.fail.setting else {
             return;
         };
-        if i != self.fail.backup || self.dead[i] || self.nodes[i].follower.is_none() {
+        if !self.fail.backups.contains(&i) || self.dead[i] || self.nodes[i].follower.is_none() {
             return;
         }
         let v = judge(&setting, &self.facts(now, i));
@@ -379,10 +433,17 @@ impl World {
             self.fail.verdicts.push(class);
         }
         if v == Verdict::Take {
-            // As `node::take_control`: a term above any seen.
-            let term = self.fail.terms.iter().max().copied().unwrap_or(0) + 1;
+            // As `node::take_control`: a term above any it has seen.
+            let seen = self.fail.beacon_of[i]
+                .iter()
+                .flatten()
+                .map(|(t, _)| *t)
+                .max()
+                .unwrap_or(0);
+            let term = self.fail.terms[i].max(seen) + 1;
             self.fail.terms[i] = term;
-            self.fail.took_at = Some(now);
+            self.fail.took_at.get_or_insert(now);
+            self.fail.took.push(i);
             self.take_over(now, i, false);
         }
     }
@@ -455,6 +516,14 @@ impl World {
             }
             if next_w == Some(t) {
                 let (now, (from, to, w)) = self.wires.pop().unwrap();
+                if let Some((who, _, b)) = self.fail.frozen
+                    && who == to
+                    && self.frozen(to, now)
+                {
+                    // Read once it goes on.
+                    self.wires.push(b, (from, to, w));
+                    continue;
+                }
                 self.deliver(now, from, to, w);
             } else {
                 let (now, ev) = self.q.pop().unwrap();
@@ -478,12 +547,23 @@ impl World {
                     return;
                 }
                 self.fail.said[to][from] = primary_ago;
+                self.fail.beacon_of[to][from] = Some((term, leads));
                 // A computer that runs the show hears one with a higher term
                 // that runs it too: it steps down (`node::judge`).
                 if leads && self.nodes[to].leader.is_some() && term > self.fail.terms[to] {
                     self.fail.terms[to] = term;
+                    self.fail.follows[to] = from;
                     self.fail.stepped_down = Some(now);
                     self.q.push(now, Ev::StepDown(to));
+                } else if leads
+                    && self.nodes[to].leader.is_none()
+                    && term > self.fail.terms[to]
+                    && !self.fail.adopting[to]
+                {
+                    // A follower follows it once its session is made.
+                    self.fail.adopting[to] = true;
+                    self.q
+                        .push(now + self.fail.adopt_delay, Ev::Adopt(to, from, term));
                 }
             }
             Wire::Leaving => {
@@ -646,11 +726,11 @@ impl World {
             Ev::TakeOver(i, kill) => self.take_over(now, i, kill),
             Ev::Beacon(i) => {
                 self.q.push(now + 1.0, Ev::Beacon(i));
-                if self.dead[i] {
+                if self.dead[i] || self.frozen(i, now) {
                     return;
                 }
                 let leads = self.nodes[i].leader.is_some();
-                let p = self.primary;
+                let p = self.fail.follows[i];
                 let primary_ago = (!leads).then(|| self.fail.heard[i][p].map_or(now, |t| now - t));
                 let term = self.fail.terms[i];
                 for to in (0..self.nodes.len()).filter(|k| *k != i) {
@@ -665,6 +745,20 @@ impl World {
                         },
                     );
                 }
+            }
+            Ev::Adopt(j, p, term) => {
+                self.fail.adopting[j] = false;
+                if self.nodes[j].leader.is_none() && term > self.fail.terms[j] {
+                    self.fail.terms[j] = term;
+                    self.fail.follows[j] = p;
+                }
+            }
+            Ev::Thaw(i) => {
+                // Its ticks go on from now (not every one it missed).
+                let n = &mut self.nodes[i];
+                let local = n.clock.local(now);
+                n.k = ((local - n.clock.local(0.0) - n.phase) * n.hz).max(0.0) as u64;
+                self.q.push(now, Ev::Tick(i));
             }
             Ev::Leave(j) => {
                 for to in (0..self.nodes.len()).filter(|k| *k != j) {
@@ -720,10 +814,19 @@ impl World {
         n.engine.net_set_mode(NetMode::Primary);
         n.leader = Some(Leader::new(100 + i as u64));
         self.primary = i;
+        if let Some(f) = self.fail.follows.get_mut(i) {
+            *f = i;
+        }
     }
 
     fn tick(&mut self, now: f64, i: usize) {
         if self.dead[i] {
+            return;
+        }
+        if self.frozen(i, now) {
+            // Stalled: no more ticks until it goes on (`Ev::Thaw`).
+            let b = self.fail.frozen.map_or(now, |f| f.2);
+            self.q.push(b, Ev::Thaw(i));
             return;
         }
         self.judge_takeover(now, i);
@@ -2814,4 +2917,85 @@ fn the_old_primary_returns_as_the_backup_and_control_stays() {
     assert_eq!(w.primary, 1, "no hand-back");
     assert!(all_have(&w, 60.0, true, Some(RunState::Running)));
     assert!(w.nodes[2].follower.as_ref().unwrap().in_step);
+    // Nothing jumped or was put right, on the display or on the old primary
+    // now following.
+    for k in [0, 2] {
+        let f = w.nodes[k].follower.as_ref().unwrap();
+        assert_eq!(f.corrections, 0, "{k}: {:?}", f.corrected);
+        assert!(w.jumps[k].is_empty(), "{k} jumped at {:?}", w.jumps[k]);
+    }
+}
+
+/// The link between backup and primary is cut, and then the display's
+/// beacons to the backup are lost for a while: the display's last word was
+/// "I hear the primary", which an old word doesn't turn into "I don't". No
+/// takeover, one primary.
+#[test]
+fn a_cut_link_and_lost_display_beacons_take_nothing() {
+    let mut w = three_automatic(67, takeover_on());
+    w.fail.cuts.push((0, 1, 20.0, f64::INFINITY));
+    w.fail.cuts.push((2, 1, 21.0, 26.0));
+    w.run(40.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert_eq!(w.primary, 0);
+    assert_eq!(w.leaders(), vec![0]);
+}
+
+/// Two backups (1 and 2) and a display (3); the primary dies. Backup 1 (first
+/// by id) takes control; backup 2 hears its beacon (a primary of a newer
+/// term) before its session with it is made, and holds back rather than take
+/// control too. One primary.
+#[test]
+fn a_second_backup_that_hears_the_new_primary_holds_back() {
+    use crate::net::failover::Verdict;
+    use crate::show::CueType;
+    let mut w = World::new(3, Network::wired(), 68);
+    let s =
+        w.ts.show
+            .make_cue(CueType::Send, None, w.ts.show.cues.len());
+    w.send_cue = Some(s.id);
+    w.ts.show.cues.push(s);
+    w.run(5.0);
+    assert!(w.locked(5.0), "the followers didn't lock");
+    w.judge_from = 5.0;
+    w.acts(&[(5.5, Act::Fire), (5.5, Act::RunTimeline)]);
+    w.automatic_with(5.0, takeover_on(), &[1, 2]);
+    // The new primary's session reaches each computer 4 s after its beacon:
+    // past the second backup's turn (`STAGGER`).
+    w.fail.adopt_delay = 4.0;
+    w.run(20.0);
+    w.dead[0] = true;
+    w.run(45.0);
+    assert_eq!(w.fail.took, vec![1], "{:?}", w.fail.verdicts);
+    assert!(
+        w.fail.verdicts.contains(&Verdict::NewerPrimary(id(1))),
+        "{:?}",
+        w.fail.verdicts
+    );
+    assert_eq!(w.leaders(), vec![1], "one primary");
+    assert_eq!(w.fail.follows[2], 1, "the second backup follows the first");
+    assert!(all_have(&w, 45.0, true, Some(RunState::Running)));
+}
+
+/// The primary stalls for 4 s (a freeze) at a grace of 3 s: the backup takes
+/// control; when the old primary goes on it reads the newer term and steps
+/// down. One primary at the end, and nothing jumps on the display.
+#[test]
+fn a_primary_that_stalls_past_the_grace_comes_back_as_the_backup() {
+    let mut w = three_automatic(69, takeover_on());
+    w.fail.frozen = Some((0, 20.0, 24.0));
+    w.run(45.0);
+    let took = w.fail.took_at.expect("taken during the stall");
+    assert!(took > 20.0 + GRACE - 0.3 && took < 24.0, "{took}");
+    assert!(w.fail.stepped_down.is_some_and(|t| t >= 24.0));
+    assert_eq!(w.leaders(), vec![1], "one primary");
+    assert!(all_have(&w, 45.0, true, Some(RunState::Running)));
+    let f = w.nodes[2].follower.as_ref().unwrap();
+    assert_eq!(f.corrections, 0, "{:?}", f.corrected);
+    assert!(
+        w.jumps[2].is_empty(),
+        "the display jumped at {:?}",
+        w.jumps[2]
+    );
+    assert!(w.worst <= 1, "{} frames apart at {}", w.worst, w.worst_at);
 }

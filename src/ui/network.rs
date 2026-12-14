@@ -354,14 +354,12 @@ fn takeover(ui: &mut Ui, show: &mut Show) {
 }
 
 /// What the setting does, in a few sentences (the page's hint).
-pub const TAKEOVER_WORDS: &str = "Off, only the operator's Take control on the backup makes it \
-     run the show. On, a backup that hasn't heard the primary for this long takes control by \
-     itself: what is playing carries on, the display computers follow it, and both computers \
-     say what happened and when. It holds back while a display computer still hears the \
-     primary (only the backup's own link to it is cut), while it hears no computer at all (its \
-     own cable is likely out), and when the primary closed NewQ or left the show network. \
-     Control never goes back by itself: the old primary, when it returns, is the backup. Saved \
-     in the show, so every computer has the same setting.";
+pub const TAKEOVER_WORDS: &str = "On, a backup that hasn't heard the primary for this long \
+     takes control by itself; what is playing carries on. It holds back while a display \
+     computer still hears the primary, while it hears no computer at all, and when the primary \
+     was closed on purpose. With only two computers (no display computers), a backup whose own \
+     cable is pulled can't tell that from a dead primary: it takes control, and keeps it when \
+     they meet again.";
 
 /// A time of day as this computer says it ("21:04:13"), from milliseconds
 /// since 1970.

@@ -10,8 +10,10 @@ release page, and a release is refused if it has none.
   turn it on in *Settings ▸ Show network ▸ Automatic takeover* (off unless you do) and set how
   long the primary must be silent first (3 seconds unless changed). What is playing carries on
   without a jump. The backup holds back when a display computer still hears the primary, when it
-  can't hear any other computer (its own cable), and when the primary was closed on purpose.
-  Both computers say what happened and when; control never goes back by itself.
+  can't hear any other computer, and when the primary was closed on purpose. With only two
+  computers (no display computers), pulling the backup's network cable looks the same as the
+  primary stopping: the backup takes control, and keeps it when they are connected again. Both
+  computers say what happened and when; control never goes back by itself.
 
 ## 0.50.0
 

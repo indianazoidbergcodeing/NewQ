@@ -225,8 +225,10 @@ pub struct Following {
 
 /// The primary is said to have gone quiet after this long without a word.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
-/// A primary heard this long after it said it was leaving is back.
-const LEFT_FOR: Duration = Duration::from_secs(2);
+/// A gap this long between the hub's own passes is this computer stalling
+/// (a freeze): its count of the primary's silence starts again from then, for
+/// what the primary sent meanwhile may not have been read yet.
+const STALL_GAP: Duration = Duration::from_secs(1);
 /// How long a NewQ that quits waits for its `Msg::Leaving` to go out.
 const LEAVING_WAIT: Duration = Duration::from_millis(500);
 
@@ -687,6 +689,11 @@ struct State {
     primary_left: Option<(NodeId, Instant)>,
     /// The rule's last verdict (said in the log when it changes).
     verdict: Option<super::failover::Verdict>,
+    /// What would hold a takeover back however the primary went
+    /// (`failover::would_hold`), for the banner while it is heard.
+    standing: Option<super::failover::Verdict>,
+    /// When the hub last made its pass (`STALL_GAP`).
+    last_pass: Option<Instant>,
     /// How and when this computer took control.
     took: Option<proto::Took>,
     stepped_down: Option<SteppedDown>,
@@ -729,6 +736,8 @@ impl State {
             primary_last: None,
             primary_left: None,
             verdict: None,
+            standing: None,
+            last_pass: None,
             took: None,
             stepped_down: None,
         }
@@ -1296,6 +1305,11 @@ impl State {
                 conn.session.close();
             }
             return;
+        }
+        // A primary that said it was leaving and opens a new session is back.
+        if self.primary_left.is_some_and(|(p, _)| p == h.id) {
+            log::info!("show network: {} is back after leaving", h.name);
+            self.primary_left = None;
         }
         let Some(conn) = self.conns.get_mut(&c) else {
             return;
@@ -2075,6 +2089,7 @@ impl State {
             self.twin_self = None;
         }
         self.keep_clock();
+        self.mind_stall(now);
         self.note_primary(now);
         self.failover(now);
         // Its beacon says afresh when it last heard the primary.
@@ -2518,14 +2533,40 @@ impl State {
         let beacon = self.peers.get(&id).and_then(|p| p.heard);
         let last = rx.max(known).max(beacon).unwrap_or(now).min(now);
         self.primary_last = Some((id, last));
-        // Heard again well after it said it was leaving: it is back (a
-        // beacon already on its way when it left is not).
-        if self
-            .primary_left
-            .is_some_and(|(p, at)| p != id || last.saturating_duration_since(at) > LEFT_FOR)
-        {
+        // Another primary followed now. (The one that said it was leaving
+        // is back only by a new session: `hello`. Its pings and beacons
+        // while its NewQ is still closing don't count.)
+        if self.primary_left.is_some_and(|(p, _)| p != id) {
             self.primary_left = None;
         }
+    }
+
+    /// This computer stalled (the hub's passes `STALL_GAP` or more apart):
+    /// the primary's silence is counted again from now, as what it sent in
+    /// the meantime may not have been read yet. Pure but for `self`.
+    fn mind_stall(&mut self, now: Instant) {
+        let gap = self
+            .last_pass
+            .map(|t| now.saturating_duration_since(t))
+            .unwrap_or_default();
+        self.last_pass = Some(now);
+        if gap >= STALL_GAP
+            && let Some((id, last)) = self.primary_last
+            && last < now
+        {
+            log::info!(
+                "show network: this computer stalled for {:.1} s: the primary's silence is \
+                 counted from now",
+                gap.as_secs_f64()
+            );
+            self.primary_last = Some((id, now));
+        }
+    }
+
+    /// A computer's name for the banner (`failover::Verdict::about`).
+    fn name_of_peer(&self, id: Option<NodeId>) -> String {
+        id.and_then(|id| self.peers.get(&id))
+            .map_or_else(|| "another computer".into(), |p| p.name.clone())
     }
 
     /// What a backup knows for `failover::judge`.
@@ -2541,15 +2582,20 @@ impl State {
                     && p.id != self.me.id
                     && p.network.is_some()
                     && p.network == mine
-                    && matches!(p.role, Role::Display | Role::Backup)
+                    && matches!(p.role, Role::Display | Role::Backup | Role::Primary)
             })
             .map(|p| Other {
                 id: p.id,
                 backup: p.role == Role::Backup,
                 heard: p.heard.map(|t| now.saturating_duration_since(t)),
-                says: p
-                    .primary_ms
-                    .map_or(Says::Nothing, |ms| Says::Ago(Duration::from_millis(ms))),
+                // A primary says nothing of a primary, and that is no older NewQ.
+                says: match (p.role, p.primary_ms) {
+                    (Role::Primary, _) => Says::Ago(Duration::MAX),
+                    (_, Some(ms)) => Says::Ago(Duration::from_millis(ms)),
+                    (_, None) => Says::Nothing,
+                },
+                primary: p.role == Role::Primary,
+                term: p.term,
             })
             .collect();
         let known_unheard = self.sync.named.iter().any(|id| {
@@ -2560,6 +2606,7 @@ impl State {
         let id = primary.unwrap_or(NodeId(0));
         Facts {
             me: self.me.id,
+            term: self.me.term,
             primary_quiet: self
                 .primary_last
                 .filter(|(p, _)| *p == id)
@@ -2579,10 +2626,12 @@ impl State {
         use super::failover::{Verdict, judge};
         if !(self.me.on && self.me.adopted() && self.me.role == Role::Backup) {
             self.verdict = None;
+            self.standing = None;
             return;
         }
         let facts = self.failover_facts(now);
         let verdict = judge(&self.sync.takeover, &facts);
+        self.standing = super::failover::would_hold(&self.sync.takeover, &facts);
         let quiet = facts.primary_quiet.unwrap_or_default();
         // Said in the log when it changes (not each tick of a wait).
         let class = |v: Option<Verdict>| {
@@ -2597,7 +2646,8 @@ impl State {
                 Verdict::Take | Verdict::Heard | Verdict::Off | Verdict::NeverHeard => {}
                 v => log::info!(
                     "show network: automatic takeover: {} ({:.1} s quiet)",
-                    v.words(&who).unwrap_or_else(|| format!("{v:?}")),
+                    v.words(&who, &self.name_of_peer(v.about()))
+                        .unwrap_or_else(|| format!("{v:?}")),
                     quiet.as_secs_f64()
                 ),
             }
@@ -2855,7 +2905,7 @@ impl State {
                 .stepped_down
                 .clone()
                 .filter(|_| self.me.role != Role::Primary),
-            takeover_held: self.verdict.filter(|_| quiet).and_then(|v| {
+            takeover_held: {
                 let name = self
                     .me
                     .primary
@@ -2863,8 +2913,13 @@ impl State {
                     .map(|p| p.name.clone())
                     .or_else(|| self.me.primary_name.clone())
                     .unwrap_or_else(|| "the primary".into());
-                v.words(&name)
-            }),
+                if quiet {
+                    self.verdict.and_then(|v| v.words(&name, &self.name_of_peer(v.about())))
+                } else {
+                    self.standing
+                        .and_then(|v| v.standing_words(&name, &self.name_of_peer(v.about())))
+                }
+            },
             adapters: self.adapters.clone(),
             twin: self
                 .twin_self
