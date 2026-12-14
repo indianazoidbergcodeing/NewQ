@@ -2032,6 +2032,10 @@ impl Transition {
     }
 }
 
+/// The word Find takes for a flagged cue (`Cue::flagged`), as it takes a
+/// colour label's name.
+pub const FLAGGED_WORD: &str = "flagged";
+
 /// Fade used when fading out a cue by hand whose own fade-out time is zero.
 pub const DEFAULT_FADE_OUT: f64 = 2.0;
 
@@ -2083,6 +2087,11 @@ pub struct Cue {
     /// A colour label, to find it by in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<CueColor>,
+    /// Flagged to come back to (a rehearsal's note to self): shown in the
+    /// list, found by Find ("flagged"), stepped to with Ctrl+G. Unwritten
+    /// when not flagged, so an older NewQ's file and this one's agree.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flagged: bool,
     /// The cue list it is in: 0 is the main list, others are `Show::lists`.
     /// A group's children are in its list.
     #[serde(default, skip_serializing_if = "is_main_list")]
@@ -5471,6 +5480,7 @@ impl Show {
             timecode: None,
             clock: None,
             color: None,
+            flagged: false,
             list: 0,
             kind,
             variants: None,
@@ -6189,6 +6199,31 @@ impl Show {
         changed
     }
 
+    /// The flagged cue after `after` in list `list`, in the order of the
+    /// list (a group's children too, folded away or not), going round from
+    /// the top past the last; the first flagged one when `after` is None or
+    /// not in that list. None when the list has none flagged but `after`.
+    pub fn next_flagged(&self, after: Option<CueId>, list: u32) -> Option<CueId> {
+        let in_list: Vec<&Cue> = self.cues.iter().filter(|c| c.list == list).collect();
+        let start = after
+            .and_then(|a| in_list.iter().position(|c| c.id == a))
+            .map_or(0, |i| i + 1);
+        (0..in_list.len())
+            .map(|k| in_list[(start + k) % in_list.len()])
+            .find(|c| c.flagged && Some(c.id) != after)
+            .map(|c| c.id)
+    }
+
+    /// Take every flag off; how many there were.
+    pub fn clear_flags(&mut self) -> usize {
+        let mut n = 0;
+        for c in self.cues.iter_mut().filter(|c| c.flagged) {
+            c.flagged = false;
+            n += 1;
+        }
+        n
+    }
+
     /// The cues that answer a search for `query` (lower case), in order, wherever
     /// they are (folded away or not), and a group that has one of its children
     /// among them.
@@ -6226,6 +6261,7 @@ impl Show {
             || has(&c.notes)
             || has(c.kind.cue_type().label())
             || c.color.is_some_and(|k| has(k.label()))
+            || (c.flagged && has(FLAGGED_WORD))
             || c.kind
                 .file_media()
                 .and_then(|m| m.file.file_name())
@@ -6625,6 +6661,7 @@ impl Show {
                     timecode: None,
                     clock: None,
                     color: None,
+                    flagged: false,
                     list: self.cues[g].list,
                     kind: CueKind::Image(MediaCue::new_visual(file, output)),
                     variants: None,
@@ -10250,6 +10287,49 @@ mod tests {
         for k in CueColor::ALL {
             assert!(!k.label().is_empty());
         }
+    }
+
+    #[test]
+    fn a_flag_is_kept_and_an_unflagged_cue_writes_nothing() {
+        let mut show = Show::default();
+        let c = show.make_cue(CueType::Wait, None, 0);
+        show.cues.push(c);
+        // A show as an older NewQ wrote it has no flags, and writes none back.
+        let old = serde_json::to_string(&show).unwrap();
+        assert!(!old.contains("flagged"), "{old}");
+        let back: Show = serde_json::from_str(&old).unwrap();
+        assert!(!back.cues[0].flagged);
+        assert_eq!(serde_json::to_string(&back).unwrap(), old);
+        show.cues[0].flagged = true;
+        let json = serde_json::to_string(&show).unwrap();
+        assert!(json.contains("\"flagged\":true"), "{json}");
+        let back: Show = serde_json::from_str(&json).unwrap();
+        assert!(back.cues[0].flagged);
+        assert!(back.cues[0].extra.is_empty());
+    }
+
+    #[test]
+    fn find_takes_flagged_and_the_next_flagged_goes_round_its_list() {
+        let (mut show, _) = three_cues_in_two_lists();
+        let ids: Vec<CueId> = show.cues.iter().map(|c| c.id).collect();
+        assert_eq!(show.next_flagged(None, 0), None, "none flagged");
+        show.cues[0].flagged = true;
+        show.cues[2].flagged = true; // in the other list
+        assert_eq!(show.matching_indices(FLAGGED_WORD), vec![0, 2]);
+        assert_eq!(show.matching_indices("flag"), vec![0, 2]);
+        // From the top, from itself (round to itself: no other), from the next.
+        assert_eq!(show.next_flagged(None, 0), Some(ids[0]));
+        assert_eq!(show.next_flagged(Some(ids[0]), 0), None);
+        assert_eq!(show.next_flagged(Some(ids[1]), 0), Some(ids[0]));
+        // Never into another list; a cue of another list starts from the top.
+        assert_eq!(show.next_flagged(Some(ids[2]), 0), Some(ids[0]));
+        assert_eq!(show.next_flagged(Some(ids[0]), show.cues[2].list), Some(ids[2]));
+        show.cues[1].flagged = true;
+        assert_eq!(show.next_flagged(Some(ids[0]), 0), Some(ids[1]));
+        assert_eq!(show.next_flagged(Some(ids[1]), 0), Some(ids[0]));
+        assert_eq!(show.clear_flags(), 3);
+        assert!(show.cues.iter().all(|c| !c.flagged));
+        assert!(show.matching_indices(FLAGGED_WORD).is_empty());
     }
 
     // ----- Timelines -----

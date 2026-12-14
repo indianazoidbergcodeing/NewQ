@@ -7,6 +7,8 @@ mod displays;
 pub mod draws;
 #[cfg(test)]
 mod groups_tests;
+#[cfg(test)]
+mod played_tests;
 mod net;
 mod outside;
 mod place;
@@ -1373,6 +1375,8 @@ impl Prepared {
 /// Where the playheads were, put aside while a test show runs.
 pub struct ListState {
     playhead: Option<CueId>,
+    /// The played marks (a test's cues leave none on the show).
+    played: HashSet<CueId>,
     active_list: u32,
     list_playheads: HashMap<u32, Option<CueId>>,
     paused: bool,
@@ -1477,6 +1481,9 @@ pub struct Engine {
     seeks: u64,
     /// `started_total` when the show was last opened (`show_opened`).
     started_before_show: u64,
+    /// The cues that have started since the show was opened or the marks
+    /// were cleared (`has_played`, the cue list's played marks). Never saved.
+    played: HashSet<CueId>,
     /// Cues started early to crossfade over the child ahead of them in a "play
     /// in order" group, and by how much (see `ActiveCue::extra_hold`).
     started_early: HashMap<CueId, f64>,
@@ -1667,6 +1674,7 @@ impl Engine {
             next_instance: 1,
             seeks: 0,
             started_before_show: 0,
+            played: HashSet::new(),
             keeping: Default::default(),
             started_early: HashMap::new(),
             cameras: vec![TEST_PATTERN_DEVICE.to_string()],
@@ -1752,6 +1760,7 @@ impl Engine {
             next_instance: 1,
             seeks: 0,
             started_before_show: 0,
+            played: HashSet::new(),
             keeping: Default::default(),
             started_early: HashMap::new(),
             cameras: vec![TEST_PATTERN_DEVICE.to_string()],
@@ -2344,6 +2353,7 @@ impl Engine {
         // The draws of groups that are gone (the show network's state stays
         // small; every computer prunes the same).
         self.draws.counts.retain(|id, _| show.cue(*id).is_some());
+        self.played.retain(|id| show.cue(*id).is_some());
         self.keep_playheads_on_stops(show);
         if !show.has_list(self.active_list) {
             self.active_list = 0;
@@ -2367,6 +2377,7 @@ impl Engine {
     pub fn take_list_state(&mut self) -> ListState {
         ListState {
             playhead: self.playhead.take(),
+            played: std::mem::take(&mut self.played),
             active_list: std::mem::take(&mut self.active_list),
             list_playheads: std::mem::take(&mut self.list_playheads),
             paused: self.paused,
@@ -2377,6 +2388,7 @@ impl Engine {
 
     pub fn restore_list_state(&mut self, state: ListState) {
         self.playhead = state.playhead;
+        self.played = state.played;
         self.active_list = state.active_list;
         self.list_playheads = state.list_playheads;
         self.runs = state.runs;
@@ -3985,6 +3997,8 @@ impl Engine {
             }
             return;
         }
+        // Played, for the cue list's mark (an audition is its own engine).
+        self.played.insert(id);
         // A timeline's clip: whether its clock keeps its end, and where that is;
         // one that is to loop until the clock ends it is played as a loop.
         // With the file (or words) of the variant choice in use.
@@ -6610,6 +6624,8 @@ impl Engine {
     /// (`started_since_show`).
     pub fn show_opened(&mut self) {
         self.started_before_show = self.started_total();
+        // Its cues have played nothing yet.
+        self.played.clear();
         // Every screen at home (a restart mid-show likewise: *Put at* puts
         // them where they were).
         self.screens_home();
@@ -6617,6 +6633,28 @@ impl Engine {
         self.buses.clear();
         // The show's own variant choices.
         self.forget_choices();
+    }
+
+    /// Whether cue `id` has started since the show was opened or the marks
+    /// were last cleared: the cue list's played mark. (Every way of starting
+    /// a cue counts: GO, a hotkey, a group's child, a timeline's clip, a
+    /// remote, the show network.)
+    pub fn has_played(&self, id: CueId) -> bool {
+        self.played.contains(&id)
+    }
+
+    /// How many cues have played (`has_played`).
+    pub fn played_count(&self) -> usize {
+        self.played.len()
+    }
+
+    /// Forget which cues have played (Cue ▸ Clear played marks). On a show
+    /// network it is the primary's to do, and every computer does it.
+    pub fn clear_played(&mut self) {
+        if self.gated(|_| crate::net::play::Command::ClearPlayed) {
+            return;
+        }
+        self.played.clear();
     }
 
     /// Whether a cue has been started (or a timeline's picture put up) since

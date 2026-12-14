@@ -118,10 +118,12 @@ fn a_new_cue_starts_with_its_kinds_template_and_keeps_its_own() {
     t.color = Some(CueColor::Blue);
     t.notes = "check the projector".into();
     t.hotkey = Some("Q".into());
+    t.flagged = true;
     show.set_template(&t);
     let template = show.template(CueType::Video).unwrap().clone();
     assert!(template.kind.media().unwrap().file.as_os_str().is_empty());
     assert_eq!(template.hotkey, None, "a template fires nothing");
+    assert!(!template.flagged, "a flag is one cue's note, not its kind's");
 
     let c = show.make_cue(CueType::Video, Some(PathBuf::from("/media/new.mp4")), 1);
     assert_ne!(c.id, template.id);
@@ -134,6 +136,10 @@ fn a_new_cue_starts_with_its_kinds_template_and_keeps_its_own() {
     assert_eq!((c.pre_wait, c.color), (2.0, Some(CueColor::Blue)));
     assert_eq!(c.notes, "check the projector");
     assert_eq!(c.hotkey, None);
+    assert!(!c.flagged);
+    // Nor does a template written by hand with a flag flag every new cue.
+    show.template_mut(CueType::Video).unwrap().flagged = true;
+    assert!(!show.make_cue(CueType::Video, None, 1).flagged);
     // Other kinds are as before.
     let a = show.make_cue(CueType::Audio, None, 1);
     assert_eq!(a.kind.media().unwrap().fade_in, 0.0);

@@ -490,6 +490,7 @@ impl Engine {
             Command::StopAll { fade } => self.stop_all(*fade),
             Command::Panic => self.panic(show),
             Command::ResetAll => self.reset_all(show),
+            Command::ClearPlayed => self.clear_played(),
             Command::SetPaused { paused } => self.set_paused(*paused),
             Command::StopInstance { cue, nth, fade } => {
                 if let Some(i) = self.instance_of(*cue, *nth) {

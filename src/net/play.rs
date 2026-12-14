@@ -133,6 +133,9 @@ pub enum Command {
         set: u32,
         choice: u32,
     },
+    /// Forget which cues have played (the cue list's played marks,
+    /// `Engine::played`). An older NewQ reads it as `Unknown`.
+    ClearPlayed,
     /// A command a later NewQ sends that this one doesn't know: acknowledged
     /// and not done (a frame that can't be read would close the session).
     #[serde(other)]

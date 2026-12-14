@@ -603,6 +603,8 @@ impl Show {
         t.midi_note = None;
         t.timecode = None;
         t.clock = None;
+        // A flag is a note on one cue, never a kind's setting.
+        t.flagged = false;
         match self.template_mut(ty) {
             Some(old) => *old = t,
             None => self.templates.push(t),
@@ -651,6 +653,7 @@ impl Show {
         new.midi_note = cue.midi_note;
         new.timecode = cue.timecode;
         new.clock = cue.clock;
+        new.flagged = cue.flagged;
         // A control cue still called what its action is follows the template's.
         if let (CueKind::Control(a), CueKind::Control(b)) = (&cue.kind, &new.kind)
             && new.name == a.action.label()
