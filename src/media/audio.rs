@@ -1155,6 +1155,11 @@ impl AudioOut {
         self.out_shared.get(&id)
     }
 
+    /// The show's first audio output (where a cue given none plays).
+    pub fn first_output(&self) -> Option<AudioOutputId> {
+        self.first_output
+    }
+
     /// The audio output a cue's sound plays on: its bus's, when it sends to
     /// a bus the mixer has, else `output`.
     pub fn sound_output(

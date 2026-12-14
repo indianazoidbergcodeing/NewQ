@@ -3827,6 +3827,7 @@ night is about 3,000 rows.
 | Ctrl+G                | Select the next flagged cue in the list and put the playhead on it (round from the top) |
 | Ctrl+,                | Open / close the settings                       |
 | Ctrl+Shift+L          | Show mode / edit mode (leaving show mode asks first) |
+| Ctrl+Shift+O          | Show / hide the Overrides: master faders for each audio output's and display's level, on top of every cue |
 | F (pointing at a 3D view) | See all of the 3D stage (double-click does too) |
 | Esc (in a 3D view looking through a projector) | Leave the look through its lens |
 

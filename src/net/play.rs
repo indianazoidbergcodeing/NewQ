@@ -339,6 +339,35 @@ pub struct PlayState {
         deserialize_with = "crate::show::compat::lenient"
     )]
     pub choices: Vec<(u32, u32)>,
+    /// The override controls' masters away from normal (`crate::masters`):
+    /// each follower glides to them by its own clock, and one that joins late
+    /// has them. Left out while all are normal (so an empty list puts them
+    /// all back); read leniently, an entry this NewQ can't read left out; an
+    /// older NewQ neither sends nor reads it.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::show::compat::lenient_vec"
+    )]
+    pub masters: Vec<crate::masters::MasterNow>,
+}
+
+/// The masters, sent the moment they change (`Leader::masters`, at most
+/// `OUTSIDE_EVERY` apart while a fader is moved), so a blackout reaches the
+/// displays without waiting for a heartbeat. The heartbeat carries the same
+/// list. An older NewQ reads it as `Msg::Unknown` and lets it go.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MastersBeat {
+    pub epoch: u64,
+    /// The primary's shared time when it said this: an older list is never
+    /// taken after a newer one.
+    pub time: f64,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::show::compat::lenient_vec"
+    )]
+    pub masters: Vec<crate::masters::MasterNow>,
 }
 
 /// Values set from outside between heartbeats (`Leader::outside`): every one
@@ -628,6 +657,9 @@ pub struct Leader {
     /// (`Engine::outside_mark`), and when (`outside`).
     outside_mark: u64,
     last_outside: Option<f64>,
+    /// The masters' mark when last sent (`Engine::masters_mark`), and when.
+    masters_mark: u64,
+    last_masters: Option<f64>,
 }
 
 /// A message for the computers: to one (`Some`) or all of the network.
@@ -637,6 +669,8 @@ pub enum Out {
     State(PlayState),
     /// To all: values set from outside (`Leader::outside`).
     Outside(OutsideBeat),
+    /// To all: the masters (`Leader::masters`).
+    Masters(MastersBeat),
 }
 
 impl Leader {
@@ -652,6 +686,8 @@ impl Leader {
             beat_now: false,
             outside_mark: 0,
             last_outside: None,
+            masters_mark: 0,
+            last_masters: None,
         }
     }
 
@@ -793,6 +829,27 @@ impl Leader {
         })
     }
 
+    /// The masters, when they changed and the last went `OUTSIDE_EVERY`
+    /// ago (a fader's sweep: the latest; the glide on each computer fills in
+    /// between). Never a heartbeat: those keep their pace.
+    pub fn masters(&mut self, engine: &Engine, now: f64) -> Option<MastersBeat> {
+        let mark = engine.masters_mark();
+        if mark == self.masters_mark
+            || self
+                .last_masters
+                .is_some_and(|t| now - t < OUTSIDE_EVERY && now >= t)
+        {
+            return None;
+        }
+        self.masters_mark = mark;
+        self.last_masters = Some(now);
+        Some(MastersBeat {
+            epoch: self.epoch,
+            time: now,
+            masters: engine.masters_now(),
+        })
+    }
+
     /// The heartbeat, when one is due.
     pub fn beat(&mut self, engine: &Engine, show_hash: u64, now: f64) -> Option<PlayState> {
         if !self.beat_now && self.last_beat.is_some_and(|t| now - t < BEAT) {
@@ -851,6 +908,11 @@ pub struct Follower {
     /// The primary's time of the last values taken (a message's or a
     /// heartbeat's): an older list is never taken after it.
     outside_at: Option<f64>,
+    /// The primary's masters to take at the next step (its time and list),
+    /// and the time of the last taken: an older list is never taken after a
+    /// newer (a heartbeat written before a `MastersBeat` but read after it).
+    masters: Option<(f64, Vec<crate::masters::MasterNow>)>,
+    masters_at: Option<f64>,
     /// The last heartbeat agreed (nothing was corrected).
     pub in_step: bool,
     /// What the last corrections were (for the log and the tests).
@@ -877,6 +939,36 @@ impl Follower {
             // Another primary's (or a restart's) clock: its times aren't these.
             self.outside = None;
             self.outside_at = None;
+            self.masters = None;
+            self.masters_at = None;
+        }
+    }
+
+    /// The primary's masters at its time `time`, kept to be taken at the
+    /// next step unless a newer list is already kept or taken.
+    fn note_masters(&mut self, time: f64, list: Vec<crate::masters::MasterNow>) {
+        let newer_kept = self.masters.as_ref().is_some_and(|(t, _)| *t > time);
+        let newer_taken = self.masters_at.is_some_and(|t| t > time);
+        if !newer_kept && !newer_taken {
+            self.masters = Some((time, list));
+        }
+    }
+
+    /// The masters arrived (`Msg::PlayMasters`). Not held for the show, the
+    /// commands or the clock: a blackout is taken at the next step.
+    pub fn heard_masters(&mut self, b: MastersBeat) {
+        if self.epoch.is_some_and(|e| e != b.epoch) {
+            return;
+        }
+        self.note_masters(b.time, b.masters);
+    }
+
+    /// Give the engine the primary's masters, if new ones came: each glides
+    /// there by this computer's clock (R21).
+    fn take_masters(&mut self, engine: &mut Engine) {
+        if let Some((t, list)) = self.masters.take() {
+            engine.masters_follow(&list);
+            self.masters_at = Some(t);
         }
     }
 
@@ -926,6 +1018,7 @@ impl Follower {
     pub fn heard(&mut self, s: PlayState) {
         self.new_epoch(s.epoch);
         self.saw_start |= s.shows_start();
+        self.note_masters(s.time, s.masters.clone());
         // Done there, never here and not on its way: the network test can't
         // compare (`has_done`) until a correction puts this computer where
         // the primary is. Said once, for the log.
@@ -983,6 +1076,9 @@ impl Follower {
         dt: f64,
         show_hash: Option<u64>,
     ) {
+        // The masters first, whatever else waits: they don't depend on the
+        // show or the commands done.
+        self.take_masters(engine);
         let Some(now) = now else {
             // No shared clock (it started again): what plays goes on by this
             // computer's own (R21: never waits for the primary), from the

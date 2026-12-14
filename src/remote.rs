@@ -86,6 +86,60 @@ pub enum Command {
         set: String,
         choice: String,
     },
+    /// Move an override master (`crate::masters`): `/newq/master/…`.
+    Master {
+        which: MasterRef,
+        does: MasterDo,
+    },
+}
+
+/// A master as a remote names it: an audio output or a display by its place
+/// in the show's list from 1, or by its name (`ui::run_remote` finds it).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MasterRef {
+    Sound,
+    Picture,
+    Output(String),
+    Display(String),
+}
+
+impl MasterRef {
+    /// As a MIDI fader keeps it (`MidiFader::master`): `sound`, `picture`,
+    /// `output/<name or place>`, `display/<name or place>`. None for
+    /// anything else (a later NewQ's: the fader moves nothing).
+    pub fn parse(text: &str) -> Option<MasterRef> {
+        let t = text.trim();
+        let (kind, rest) = t.split_once('/').unwrap_or((t, ""));
+        let rest = rest.trim();
+        match (kind.to_ascii_lowercase().as_str(), rest.is_empty()) {
+            ("sound", true) => Some(MasterRef::Sound),
+            ("picture", true) => Some(MasterRef::Picture),
+            ("output", false) => Some(MasterRef::Output(rest.to_string())),
+            ("display", false) => Some(MasterRef::Display(rest.to_string())),
+            _ => None,
+        }
+    }
+
+    /// Written as `parse` reads it.
+    pub fn text(&self) -> String {
+        match self {
+            MasterRef::Sound => "sound".into(),
+            MasterRef::Picture => "picture".into(),
+            MasterRef::Output(n) => format!("output/{n}"),
+            MasterRef::Display(n) => format!("display/{n}"),
+        }
+    }
+}
+
+/// What a remote does to a master.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MasterDo {
+    /// Its level: dB for sound, 0 to 1 for a picture's brightness.
+    Level(f32),
+    /// Mute (sound) or black (picture) on or off; None turns it over.
+    Off(Option<bool>),
+    /// Back to normal.
+    Reset,
 }
 
 /// A place on a timeline, as a remote gives it: seconds, or a marker's name.
@@ -262,6 +316,33 @@ fn osc_first_arg(rest: &[u8]) -> Option<OscValue> {
 /// start, go, select, load, stop, hardStop, pause, resume, reset, devamp,
 /// fade, panic, arm, disarm, and armed (with 1 or 0 as its argument).
 /// Timelines: `/timeline/<list name|group's cue number>/…` (`timeline_command`).
+/// `/newq/master/sound|picture[/<verb>]` and
+/// `/newq/master/output|display/<n>[/<verb>]` (the parts after `master`, as
+/// written and lower-cased): no verb sets the level from the argument (dB, or
+/// 0 to 1); `mute` / `black` with 1 or 0, or none to turn it over; `reset`.
+fn master_command(parts: &[&str], words: &[&str], arg: Option<&OscValue>) -> Option<Command> {
+    let (which, verb) = match words {
+        ["sound", verb @ ..] => (MasterRef::Sound, verb),
+        ["picture", verb @ ..] => (MasterRef::Picture, verb),
+        ["output", _, verb @ ..] if !parts[1].is_empty() => {
+            (MasterRef::Output(parts[1].to_string()), verb)
+        }
+        ["display", _, verb @ ..] if !parts[1].is_empty() => {
+            (MasterRef::Display(parts[1].to_string()), verb)
+        }
+        _ => return None,
+    };
+    let sound = matches!(which, MasterRef::Sound | MasterRef::Output(_));
+    let does = match verb {
+        [] => MasterDo::Level(arg?.number().filter(|n| n.is_finite())? as f32),
+        ["mute"] if sound => MasterDo::Off(arg.and_then(OscValue::number).map(|n| n != 0.0)),
+        ["black"] if !sound => MasterDo::Off(arg.and_then(OscValue::number).map(|n| n != 0.0)),
+        ["reset"] => MasterDo::Reset,
+        _ => return None,
+    };
+    Some(Command::Master { which, does })
+}
+
 pub fn osc_command(address: &str, arg: Option<&OscValue>) -> Option<Command> {
     let mut parts: Vec<&str> = address.split('/').skip(1).collect();
     // Whichever workspace it names is the one that is open.
@@ -290,6 +371,9 @@ pub fn osc_command(address: &str, arg: Option<&OscValue>) -> Option<Command> {
             set: parts[2].to_string(),
             choice,
         });
+    }
+    if let ["newq", "master", ..] = words.as_slice() {
+        return master_command(&parts[2..], &words[2..], arg);
     }
     match words.as_slice() {
         ["go"] => Some(Command::Go),

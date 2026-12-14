@@ -318,11 +318,15 @@ impl App {
         if let Some(b) = leader.outside(&self.engine, self.play.hash.unwrap_or(0), now) {
             outs.push(Out::Outside(b));
         }
+        if let Some(b) = leader.masters(&self.engine, now) {
+            outs.push(Out::Masters(b));
+        }
         for o in outs {
             match o {
                 Out::Command(to, t) => self.net.tell(to, Msg::Play(Box::new(t)), true),
                 Out::State(s) => self.net.tell(None, Msg::PlayState(Box::new(s)), true),
                 Out::Outside(b) => self.net.tell(None, Msg::PlayOutside(Box::new(b)), true),
+                Out::Masters(b) => self.net.tell(None, Msg::PlayMasters(Box::new(b)), true),
             }
         }
     }
@@ -356,6 +360,7 @@ impl App {
                 self.play.follower.heard(*s)
             }
             Msg::PlayOutside(b) if primary => self.play.follower.heard_outside(*b),
+            Msg::PlayMasters(b) if primary => self.play.follower.heard_masters(*b),
             Msg::ShowPart(p) if primary => {
                 let id = p.show;
                 if let Some((_, hash, json)) = self.play.assembly.take(*p) {

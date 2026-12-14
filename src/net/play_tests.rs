@@ -46,6 +46,8 @@ enum Act {
     FadeOutCue(CueId),
     /// Switch a variant set to a choice by hand (`Engine::choose`).
     Choose(u32, u32),
+    /// Move a master (the Overrides panel): its level, and its mute or black.
+    Master(crate::masters::Master, Option<f32>, Option<bool>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +84,7 @@ enum Wire {
     Ack(u64, u64),
     State(Box<PlayState>),
     Outside(OutsideBeat),
+    Masters(crate::net::play::MastersBeat),
     /// A beacon: its term, whether it runs a show, and (a follower) how long
     /// ago it last heard its primary.
     Beacon {
@@ -669,6 +672,14 @@ impl World {
                     f.heard_outside(b);
                 }
             }
+            Wire::Masters(b) => {
+                if from != self.primary {
+                    return;
+                }
+                if let Some(f) = self.nodes[to].follower.as_mut() {
+                    f.heard_masters(b);
+                }
+            }
             Wire::State(mut s) => {
                 if from != self.primary {
                     return;
@@ -754,6 +765,9 @@ impl World {
                     }
                     Act::FadeOutCue(c) => e.fade_out_cue(show, c),
                     Act::Choose(set, choice) => e.choose(show, set, choice),
+                    Act::Master(m, level, off) => {
+                        e.set_master(m, level, off);
+                    }
                 }
             }
             Ev::Restart(i) => {
@@ -903,6 +917,9 @@ impl World {
             if let Some(b) = l.outside(&n.engine, 1, local) {
                 outs.push(Out::Outside(b));
             }
+            if let Some(b) = l.masters(&n.engine, local) {
+                outs.push(Out::Masters(b));
+            }
         } else if let Some(f) = n.follower.as_mut() {
             let shared = n
                 .est
@@ -968,6 +985,11 @@ impl World {
                 Out::Outside(b) => {
                     for to in (0..self.nodes.len()).filter(|k| *k != i) {
                         self.send(now, i, to, Wire::Outside(b.clone()));
+                    }
+                }
+                Out::Masters(b) => {
+                    for to in (0..self.nodes.len()).filter(|k| *k != i) {
+                        self.send(now, i, to, Wire::Masters(b.clone()));
                     }
                 }
             }
@@ -2273,6 +2295,91 @@ fn a_value_from_outside_reaches_the_followers_and_a_late_joiner() {
     w.q.push(12.0, Ev::Restart(2));
     w.run(30.0);
     assert_eq!(w.opacity(2, text), Some(0.3), "the late joiner");
+}
+
+/// A master moved on the primary (the Overrides panel) glides alike on every
+/// computer: each by its own clock over `masters::RAMP`, never a jump, a
+/// display computer at most a network delay and a tick behind; the show is
+/// untouched, nothing is "put right", and a computer that joins late has it.
+#[test]
+fn a_master_moved_on_the_primary_glides_alike_on_every_computer() {
+    use crate::masters::{Master, RAMP};
+    let mut w = World::new(2, Network::wired(), 5);
+    let shown = serde_json::to_string(&w.ts.show).unwrap();
+    let main = w.ts.show.outputs[0].id;
+    w.run(4.0);
+    w.acts(&[(6.0, Act::Master(Master::Display(main), None, Some(true)))]);
+    w.run(5.9);
+    // Every computer's level for the display at 1/240 s steps, by true time.
+    let level = |w: &World, k: usize| w.nodes[k].engine.display_master(main, main);
+    let mut seen: Vec<Vec<(f64, f32)>> = vec![Vec::new(); 3];
+    let mut t = 5.9;
+    while t < 7.0 {
+        t += 1.0 / 240.0;
+        w.run(t);
+        for (k, s) in seen.iter_mut().enumerate() {
+            s.push((t, level(&w, k)));
+        }
+    }
+    let tick = 1.0 / TICK_HZ;
+    for (k, s) in seen.iter().enumerate() {
+        // From full to black, never a jump: at most a tick's share of the
+        // ramp at a time (and a little for the tick's own wobble).
+        let most = s.windows(2).map(|p| p[0].1 - p[1].1).fold(0.0f32, f32::max);
+        assert!(
+            f64::from(most) <= 1.5 * tick / RAMP + 1e-3,
+            "computer {k} jumped by {most}"
+        );
+        assert!(s.iter().all(|p| (0.0..=1.0).contains(&p.1)));
+        assert_eq!(s.last().unwrap().1, 0.0, "computer {k} ends black");
+        // When it set off and when it got there, by true time.
+        let began = s.iter().find(|p| p.1 < 1.0).unwrap().0;
+        let ended = s.iter().find(|p| p.1 == 0.0).unwrap().0;
+        assert!(
+            (ended - began - RAMP).abs() <= 2.0 * tick + 1.0 / 240.0,
+            "computer {k} took {} s",
+            ended - began
+        );
+    }
+    let starts: Vec<f64> = seen
+        .iter()
+        .map(|s| s.iter().find(|p| p.1 < 1.0).unwrap().0)
+        .collect();
+    // The display computers a network delay and a tick or two after the
+    // primary, never before it.
+    for k in 1..3 {
+        let behind = starts[k] - starts[0];
+        assert!(
+            (-tick..0.05).contains(&behind),
+            "computer {k} began {behind} s after the primary"
+        );
+    }
+    w.run(8.0);
+    for k in 0..3 {
+        assert!(w.nodes[k].engine.master(Master::Display(main)).off);
+        assert_eq!(w.nodes[k].engine.masters_away().len(), 1);
+    }
+    for k in 1..3 {
+        assert_eq!(w.nodes[k].follower.as_ref().unwrap().corrections, 0);
+    }
+    // A display computer can't move a master itself.
+    assert!(
+        !w.nodes[1]
+            .engine
+            .set_master(Master::Picture, Some(0.1), None)
+    );
+    // A computer started again from nothing takes it from the heartbeat.
+    w.q.push(8.0, Ev::Restart(2));
+    w.run(20.0);
+    assert_eq!(level(&w, 2), 0.0, "the late joiner is black too");
+    // Brought back on the primary, every computer comes back.
+    w.acts(&[(20.5, Act::Master(Master::Display(main), None, Some(false)))]);
+    w.run(22.0);
+    for k in 0..3 {
+        assert_eq!(level(&w, k), 1.0, "computer {k}");
+        assert!(w.nodes[k].engine.masters_away().is_empty());
+    }
+    assert_eq!(serde_json::to_string(&w.ts.show).unwrap(), shown);
 }
 
 /// A heartbeat from a NewQ before values from outside (no `outside`) is read

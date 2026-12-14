@@ -41,6 +41,7 @@ mod ltc;
 #[cfg(target_os = "macos")]
 mod macwin;
 mod mapped;
+mod masters;
 mod media;
 mod mediamtx;
 mod mesh;

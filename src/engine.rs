@@ -7,6 +7,9 @@ mod displays;
 pub mod draws;
 #[cfg(test)]
 mod groups_tests;
+mod masters;
+#[cfg(test)]
+mod masters_tests;
 mod net;
 mod outside;
 mod place;
@@ -1636,6 +1639,9 @@ pub struct Engine {
     screens: screens::Screens,
     /// Each bus's level now (`engine/buses.rs`).
     buses: buses::BusLevels,
+    /// The override controls' masters (`crate::masters`, `engine/masters.rs`):
+    /// per run, never the show's.
+    masters: crate::masters::Masters,
     /// The speakers of the buses placed in the room (`engine/place.rs`).
     rooms: place::Rooms,
     /// The audition's engine (`crate::audition`): it sends nothing (no send
@@ -1785,6 +1791,7 @@ impl Engine {
             mask_preloads: HashMap::new(),
             screens: screens::Screens::default(),
             buses: buses::BusLevels::default(),
+            masters: Default::default(),
             rooms: place::Rooms::default(),
             audition: false,
             would_send: Vec::new(),
@@ -1871,6 +1878,7 @@ impl Engine {
             mask_preloads: HashMap::new(),
             screens: screens::Screens::default(),
             buses: buses::BusLevels::default(),
+            masters: Default::default(),
             rooms: place::Rooms::default(),
             audition: false,
             would_send: Vec::new(),
@@ -3397,7 +3405,7 @@ impl Engine {
         let initial_gain = if m.fade_in > 0.0 {
             0.0
         } else {
-            db_to_gain(m.volume_db)
+            db_to_gain(m.volume_db) * self.master_gain(m)
         };
         // Its sound plays on other computers of the show network: it keeps
         // its time here in silence.
@@ -3635,7 +3643,7 @@ impl Engine {
         let initial_gain = if m.fade_in > 0.0 {
             0.0
         } else {
-            db_to_gain(m.volume_db)
+            db_to_gain(m.volume_db) * self.master_gain(m)
         };
         let mut warning = None;
         // A level envelope that can't be followed here: said, not let pass silently.
@@ -5206,6 +5214,9 @@ impl Engine {
         // What the engine does to itself while it ticks is never an input to
         // be caught by a show network's gate (`engine/net.rs`).
         self.enter();
+        // The masters glide on by the time that passed, paused or not
+        // (`engine/masters.rs`), before the voices are given their gains.
+        self.masters.tick(show, dt);
         // The mixer knows the show's buses before this tick gets anything ready.
         self.sync_mixing(show);
         // Slices put right as a show network's primary's that couldn't start
@@ -5399,6 +5410,9 @@ impl Engine {
             self.outside.step(if paused { 0.0 } else { dt }, &live);
         }
         let outside = &self.outside;
+        // What the sound masters multiply each cue's sound by (none while
+        // they are all at normal).
+        let sound_masters = self.sound_masters(show);
         let mix_now = Instant::now();
         let mut mask_said: Vec<String> = Vec::new();
         self.active.retain_mut(|a| {
@@ -6059,7 +6073,9 @@ impl Engine {
             let gain = if a.live_frozen {
                 0.0
             } else {
-                db_to_gain(a.volume.value) * a.wipe_gain
+                db_to_gain(a.volume.value)
+                    * a.wipe_gain
+                    * sound_masters.get(&a.instance).copied().unwrap_or(1.0)
             };
             let device_lost = a.voice().and_then(|vo| {
                 vo.set_gain(gain);

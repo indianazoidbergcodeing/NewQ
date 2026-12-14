@@ -1,0 +1,153 @@
+//! The override masters in the engine: a real tone on the test's sound card
+//! (`ManualMix`) pulled down, muted and brought back over `masters::RAMP`
+//! on the test's clock; a cue started under a muted master silent from its
+//! first buffer; the masters gliding while the show is paused; the show
+//! itself never changed.
+
+use super::*;
+use crate::masters::{Master, RAMP};
+use crate::media::audio::{AudioOut, ManualMix};
+
+/// A looping tone on the show's one audio output, playing on the card.
+fn tone() -> Option<(Show, Engine, ManualMix, CueId)> {
+    let (ff, file) = crate::media::test_media("tone_5s.wav")?;
+    let mut show = Show::default();
+    show.audio_outputs.clear();
+    show.add_audio_output();
+    let mut c = show.make_cue(CueType::Audio, Some(file), 0);
+    let id = c.id;
+    if let Some(m) = c.kind.media_mut() {
+        m.loop_media = true;
+        m.fade_in = 0.0;
+    }
+    show.cues.push(c);
+    let (mut audio, card) = AudioOut::with_manual_device();
+    audio.sync(&show.audio_outputs);
+    let mut e = Engine::for_tests();
+    e.ff = Some(ff);
+    e.audio = audio;
+    e.tick(&show, 0.0);
+    Some((show, e, card, id))
+}
+
+/// Get `id` ready (decoded well ahead, so the card never waits), then fire it.
+fn start(show: &Show, e: &mut Engine, id: CueId) {
+    e.load_ahead(show, id);
+    let began = std::time::Instant::now();
+    while e.prepared.is_empty() {
+        assert!(began.elapsed().as_secs() < 30, "never got ready");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        e.tick(show, 0.0);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    e.fire(show, id);
+    e.tick(show, 0.0);
+}
+
+/// The loudest sample of the next `n` 10 ms buffers, the engine ticked 10 ms
+/// before each.
+fn peaks(show: &Show, e: &mut Engine, card: &mut ManualMix, n: usize) -> Vec<f32> {
+    (0..n)
+        .map(|_| {
+            e.tick(show, 0.01);
+            card.mix(480);
+            card.channel(0).iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_sound_master_pulls_a_playing_cue_down_and_mute_glides_to_silence() {
+    let Some((show, mut e, mut card, id)) = tone() else {
+        return;
+    };
+    let shown = serde_json::to_string(&show).unwrap();
+    start(&show, &mut e, id);
+    let full = peaks(&show, &mut e, &mut card, 20);
+    let full = full[10..].iter().copied().fold(0.0f32, f32::max);
+    assert!(full > 0.02, "the tone plays: {full}");
+    // -20 dB on the sound master: a tenth, after the ramp, gliding there.
+    assert!(e.set_master(Master::Sound, Some(-20.0), None));
+    let down = peaks(&show, &mut e, &mut card, 40);
+    let ramp = (RAMP / 0.01).round() as usize;
+    for w in down[..ramp + 2].windows(2) {
+        assert!(w[1] <= w[0] + full * 0.05, "it glides down: {down:?}");
+    }
+    let tenth = down[ramp + 5..].iter().copied().fold(0.0f32, f32::max);
+    assert!(
+        (tenth / full - 0.1).abs() < 0.02,
+        "{tenth} is a tenth of {full}"
+    );
+    assert!(down[1] > tenth * 2.0, "not at once: {down:?}");
+    // The audio output's mute on top: silence, after its glide.
+    let out = show.audio_outputs[0].id;
+    e.set_master(Master::Output(out), None, Some(true));
+    let muted = peaks(&show, &mut e, &mut card, 40);
+    assert!(muted[ramp + 5..].iter().all(|p| *p < 1e-4), "{muted:?}");
+    // Both put back: full again.
+    e.reset_master(Master::Output(out));
+    e.reset_master(Master::Sound);
+    let back = peaks(&show, &mut e, &mut card, 40);
+    let back = back[ramp + 5..].iter().copied().fold(0.0f32, f32::max);
+    assert!((back / full - 1.0).abs() < 0.02, "{back} vs {full}");
+    // The cue's own level and the show are as they were.
+    assert_eq!(serde_json::to_string(&show).unwrap(), shown);
+}
+
+#[test]
+fn a_cue_started_under_a_muted_master_is_silent_from_its_first_buffer() {
+    let Some((show, mut e, mut card, id)) = tone() else {
+        return;
+    };
+    e.set_master(Master::Sound, None, Some(true));
+    e.tick(&show, 1.0);
+    start(&show, &mut e, id);
+    let p = peaks(&show, &mut e, &mut card, 20);
+    assert!(p.iter().all(|p| *p < 1e-4), "{p:?}");
+}
+
+#[test]
+fn masters_glide_while_the_show_is_paused_and_a_follower_takes_them_only_from_its_primary() {
+    let show = Show::default();
+    let main = show.outputs[0].id;
+    let mut e = Engine::for_tests();
+    e.set_paused(true);
+    e.set_master(Master::Display(main), None, Some(true));
+    assert!(e.masters_moving());
+    for _ in 0..30 {
+        e.tick(&show, 0.01);
+    }
+    assert_eq!(e.display_master(main, main), 0.0);
+    // One tick more to draw where it ended, then still.
+    e.tick(&show, 0.01);
+    assert!(!e.masters_moving());
+    // A follower can't move one itself; it takes the primary's.
+    let mut f = Engine::for_tests();
+    f.net_set_mode(NetMode::Follower);
+    assert!(!f.set_master(Master::Picture, Some(0.2), None));
+    assert!(!f.reset_master(Master::Picture));
+    f.masters_follow(&e.masters_now());
+    assert!(f.master(Master::Display(main)).off);
+    // A show opened: every master back to normal at once.
+    e.masters_reset();
+    assert!(e.masters_away().is_empty());
+    assert_eq!(e.display_master(main, main), 1.0);
+}
+
+/// The heartbeat carries the masters only while one is away from normal; an
+/// older NewQ's heartbeat (none) puts them all back on a follower.
+#[test]
+fn the_heartbeat_carries_the_masters_and_is_as_before_without_them() {
+    let show = Show::default();
+    let mut e = Engine::for_tests();
+    e.net_set_mode(NetMode::Primary);
+    let json = serde_json::to_string(&e.net_state(1.0)).unwrap();
+    assert!(!json.contains("masters"), "{json}");
+    e.set_master(Master::Sound, Some(-6.0), None);
+    e.tick(&show, 1.0);
+    let s = e.net_state(2.0);
+    assert_eq!(s.masters.len(), 1);
+    let back: crate::net::play::PlayState =
+        serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(back, s);
+}

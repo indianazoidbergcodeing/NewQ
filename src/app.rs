@@ -394,6 +394,9 @@ pub struct App {
     last_sizes: HashMap<OutputId, (u32, u32)>,
     /// Test-pattern textures per output.
     patterns: HashMap<OutputId, Pattern>,
+    /// Black, for the cover a display's master draws over its picture
+    /// (`master_cover`): made once, kept with the pictures.
+    black: Option<Arc<LayerTexture>>,
     /// The displays whose picture is being sent out.
     streams: HashMap<OutputId, RunningStream>,
     /// The streaming server NewQ itself runs for the streams that ask for it,
@@ -711,6 +714,7 @@ impl App {
             shaders_restarted: None,
             last_sizes: HashMap::new(),
             patterns: HashMap::new(),
+            black: None,
             streams: HashMap::new(),
             hosting_runner: None,
             hosting_seen: (None, Instant::now()),
@@ -1543,6 +1547,7 @@ impl App {
         // (It drew on the device that went: a new one is started with the next.)
         self.shaders = None;
         self.patterns.clear();
+        self.black = None;
         self.fps_labels.clear();
         self.play.cards.clear();
         for screen in self.screens.values_mut() {
@@ -3145,6 +3150,32 @@ impl App {
                 }
             }
 
+            // The display's master (the Overrides panel): black over all of
+            // it at one less its brightness, so every layer under it, blended,
+            // masked or not, dims as one. Before the streams, the 3D stage's
+            // screens and the previews take the picture; a line-up's crosses,
+            // camera alignment and a display computer's card go over it
+            // later, never dimmed.
+            let level = self.engine.display_master(id, source);
+            if level < 1.0 {
+                let black = self.black.get_or_insert_with(|| {
+                    let tex = Arc::new(LayerTexture::new_rgba(gpu, 2, 2));
+                    upload::first(
+                        self.uploader.as_ref(),
+                        gpu,
+                        &tex,
+                        upload::Kind::Rgba,
+                        &[0, 0, 0, 255].repeat(4),
+                    );
+                    tex
+                });
+                if black.is_filled() {
+                    layers.push(master_cover(black.clone(), level));
+                } else {
+                    self.uploads_waiting = true;
+                }
+            }
+
             // (A mapped display's picture is no screen's feed.)
             if part.is_none() && !mapped {
                 pictures.insert(
@@ -4679,7 +4710,9 @@ impl App {
         // A screen still on its way after its cue ended plays on too: the
         // projectors and views follow it, and a display computer's hidden
         // control window won't ask for the frames.
-        let playing = self.engine.is_active() || self.engine.screens_moving();
+        // (And a master on its way: each display is drawn as it glides.)
+        let playing =
+            self.engine.is_active() || self.engine.screens_moving() || self.engine.masters_moving();
         // One extra frame after the last layer stops, so outputs go to black.
         self.part("Drawing the outputs", |app| {
             crate::crash::test_panic("outputs");
@@ -5300,6 +5333,21 @@ fn picture_layers(
         layers.push(Mixed::of(&l, texture, textures));
     }
     Mixed::resolve(layers)
+}
+
+/// The cover a display's master draws over its whole picture: `black` at
+/// one less `level` (the display's brightness, 0 to 1), so the picture under
+/// it shows at `level` of itself, whatever is blended or masked there.
+fn master_cover(black: Arc<LayerTexture>, level: f32) -> OutputLayer {
+    OutputLayer {
+        texture: black,
+        opacity: (1.0 - level).clamp(0.0, 1.0),
+        fit: Fit::Stretch,
+        transform: LayerTransform::default(),
+        color: ColorAdjust::default(),
+        fx: Default::default(),
+        mix: Default::default(),
+    }
 }
 
 /// Where a layer's mask file's picture is kept among the layers' textures:
@@ -7675,5 +7723,50 @@ mod tests {
             assert_eq!(out.len(), 1);
             assert!(!waiting);
         }
+    }
+
+    /// A display's master covers its whole picture with black at one less
+    /// its brightness: two opaque pictures stacked show the top one at half
+    /// its light at 0.5 (the one under it never shows through, as it would
+    /// if each layer's opacity were halved), and nothing at all at black.
+    #[test]
+    fn a_displays_master_dims_its_whole_picture_as_one() {
+        use crate::mapped::gpu_tests::{H, W, gpu, layer, pixel, plain, stretched, window};
+        let Some(gpu) = gpu() else { return };
+        let red: Vec<u8> = [255u8, 0, 0, 255].repeat((W * H) as usize);
+        let white = vec![255u8; (W * H * 4) as usize];
+        let black = layer(&gpu, &[0u8, 0, 0, 255].repeat((W * H) as usize));
+        let group = |level: Option<f32>| {
+            let mut layers = vec![stretched(layer(&gpu, &red)), stretched(layer(&gpu, &white))];
+            if let Some(l) = level {
+                layers.push(master_cover(black.clone(), l));
+            }
+            OutputGroup {
+                layers,
+                geometry: plain((W, H)),
+            }
+        };
+        let at = |level| {
+            pixel(
+                &window(&gpu, &mut None, 0, &[group(level)], &[]),
+                W / 2,
+                H / 2,
+            )
+        };
+        let full = at(None);
+        assert!(full[..3].iter().all(|c| *c >= 250), "{full:?}");
+        let half = at(Some(0.5));
+        for c in &half[..3] {
+            assert!((*c as i32 - 128).abs() <= 8, "half: {half:?}");
+        }
+        assert!(
+            (half[0] as i32 - half[1] as i32).abs() <= 2,
+            "the red under it doesn't show through: {half:?}"
+        );
+        let dark = at(Some(0.0));
+        assert!(dark[..3].iter().all(|c| *c <= 2), "black: {dark:?}");
+        // Out of range from a hand-made level: never more than covered.
+        assert_eq!(master_cover(black.clone(), -3.0).opacity, 1.0);
+        assert_eq!(master_cover(black, 4.0).opacity, 0.0);
     }
 }

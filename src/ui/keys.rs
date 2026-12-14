@@ -4,7 +4,7 @@
 use super::*;
 
 /// (key, what it does), in the README's order.
-pub(super) const KEYS: [(&str, &str); 38] = [
+pub(super) const KEYS: [(&str, &str); 39] = [
     (
         "Space",
         "GO on a cue list; on a timeline you are working on (a timeline list's tab, or the tracks editor you last clicked in or are pointing at): play / pause it — running, it pauses; paused, parked, at a pause cue or in a loop it does what GO does there; stopped, it runs",
@@ -109,6 +109,10 @@ pub(super) const KEYS: [(&str, &str); 38] = [
     (
         "Ctrl+Shift+L",
         "Show mode / edit mode (leaving show mode asks first)",
+    ),
+    (
+        "Ctrl+Shift+O",
+        "Show / hide the Overrides: master faders for each audio output's and display's level, on top of every cue",
     ),
     (
         "F (pointing at a 3D view)",

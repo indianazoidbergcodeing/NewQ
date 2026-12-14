@@ -137,6 +137,13 @@ pub struct MidiFader {
     pub target: ValueTarget,
     pub low: f32,
     pub high: f32,
+    /// An override master it moves in place of a cue (`crate::masters`):
+    /// `sound`, `picture`, `output/<name>`, `display/<name>`
+    /// (`remote::MasterRef::parse`). Empty: it moves its cue. Unwritten
+    /// when empty; an older NewQ reads the fader as one with no cue, which
+    /// moves nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub master: String,
 }
 
 impl MidiFader {
@@ -150,6 +157,7 @@ impl MidiFader {
             target,
             low,
             high,
+            master: String::new(),
         }
     }
 

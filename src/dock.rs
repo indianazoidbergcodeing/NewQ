@@ -22,6 +22,8 @@ pub enum Pane {
     Settings,
     /// The timeline editor (opened under the cue list).
     Timeline,
+    /// The override controls' masters (`ui/overrides.rs`).
+    Overrides,
 }
 
 /// The first Preview pane.
@@ -42,7 +44,7 @@ pub const PANE_INSTANCES: u8 = 250;
 
 impl Pane {
     /// One of each kind (the first Preview only): what the Window menu lists.
-    pub const ALL: [Pane; 7] = [
+    pub const ALL: [Pane; 8] = [
         Pane::Cues,
         Pane::Inspector,
         Pane::Cart,
@@ -50,6 +52,7 @@ impl Pane {
         Pane::Active,
         Pane::Settings,
         Pane::Timeline,
+        Pane::Overrides,
     ];
 
     pub fn title(self) -> String {
@@ -73,7 +76,7 @@ impl Pane {
         match self {
             Pane::Settings | Pane::Timeline => Some(Pane::Cues),
             Pane::Cart => Some(Pane::Inspector),
-            Pane::Active => Some(PREVIEW),
+            Pane::Active | Pane::Overrides => Some(PREVIEW),
             Pane::Preview(_) => Some(Pane::Active),
             Pane::Cues | Pane::Inspector => None,
         }
@@ -89,6 +92,7 @@ impl Pane {
             Pane::Active => "Active",
             Pane::Settings => "Settings",
             Pane::Timeline => "Timeline",
+            Pane::Overrides => "Overrides",
         }
     }
 }
@@ -219,9 +223,12 @@ pub struct Layout {
 /// `layout.json` as written. 0.24 reads `dock` and `popouts` (and ignores the
 /// rest), and gives up on the whole file, and writes its default over it, at
 /// a pane it doesn't know (a second Preview, `{"Preview": n}`) or one twice.
-/// So those two hold the first Preview pane only, as 0.24 had it; the whole
-/// arrangement, the other Preview panes with it, is in `panes` (written only
-/// when it differs) and `more_popouts`.
+/// So those two hold the first Preview pane only, as 0.24 had it; the
+/// arrangement with the other Preview panes is in `panes` (written only when
+/// it differs) and `more_popouts`. 0.25 to 0.51 read `panes` and
+/// `more_popouts` and give up likewise at a pane they don't know (the
+/// Overrides): so those leave it out too, and the whole arrangement is in
+/// `all_panes` (written only when it differs) and `newer_popouts`.
 #[derive(Serialize, Deserialize)]
 struct LayoutFile {
     dock: DockState<Pane>,
@@ -231,6 +238,10 @@ struct LayoutFile {
     panes: Option<DockState<Pane>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     more_popouts: Vec<Popout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    all_panes: Option<DockState<Pane>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    newer_popouts: Vec<Popout>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     previews: BTreeMap<u8, PreviewPane>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -243,15 +254,37 @@ fn is_false(b: &bool) -> bool {
 
 /// A pane 0.24 doesn't know.
 fn later_pane(p: Pane) -> bool {
-    matches!(p, Pane::Preview(n) if n != 0)
+    matches!(p, Pane::Preview(n) if n != 0) || newest_pane(p)
+}
+
+/// A pane no NewQ before 0.52 knows.
+fn newest_pane(p: Pane) -> bool {
+    matches!(p, Pane::Overrides)
+}
+
+/// `dock` without the panes `leave_out` names.
+fn without(dock: &DockState<Pane>, leave_out: impl Fn(Pane) -> bool) -> DockState<Pane> {
+    let mut d = dock.clone();
+    let gone: Vec<Pane> = d
+        .iter_all_tabs()
+        .map(|(_, p)| *p)
+        .filter(|p| leave_out(*p))
+        .collect();
+    for p in gone {
+        if let Some(path) = d.find_tab(&p) {
+            d.remove_tab(path);
+        }
+    }
+    d
 }
 
 impl From<LayoutFile> for Layout {
     fn from(f: LayoutFile) -> Layout {
         let mut popouts = f.popouts;
         popouts.extend(f.more_popouts);
+        popouts.extend(f.newer_popouts);
         Layout {
-            dock: f.panes.unwrap_or(f.dock),
+            dock: f.all_panes.or(f.panes).unwrap_or(f.dock),
             popouts,
             previews: f.previews,
             took_multiview: f.took_multiview,
@@ -261,20 +294,26 @@ impl From<LayoutFile> for Layout {
 
 impl From<Layout> for LayoutFile {
     fn from(l: Layout) -> LayoutFile {
-        let later: Vec<Pane> = l
-            .dock
+        let has = |d: &DockState<Pane>, f: fn(Pane) -> bool| d.iter_all_tabs().any(|(_, p)| f(*p));
+        // As 0.25 to 0.51 read it: the whole arrangement but the newest panes.
+        let (mid, all_panes) = if has(&l.dock, newest_pane) {
+            (without(&l.dock, newest_pane), Some(l.dock))
+        } else {
+            (l.dock, None)
+        };
+        let later: Vec<Pane> = mid
             .iter_all_tabs()
             .map(|(_, p)| *p)
             .filter(|p| later_pane(*p))
             .collect();
         let (dock, panes) = if later.is_empty() {
-            (l.dock, None)
+            (mid, None)
         } else {
-            let mut older = l.dock.clone();
+            let mut older = mid.clone();
             // With the first Preview closed, the first other one stands in for
             // it (so a layout of a second preview alone isn't empty to 0.24).
             let first_open =
-                l.dock.find_tab(&PREVIEW).is_some() || l.popouts.iter().any(|p| p.pane == PREVIEW);
+                mid.find_tab(&PREVIEW).is_some() || l.popouts.iter().any(|p| p.pane == PREVIEW);
             let mut stand_in = None;
             if !first_open
                 && let Some((_, tab)) = older.iter_all_tabs_mut().find(|(_, p)| later_pane(**p))
@@ -287,14 +326,18 @@ impl From<Layout> for LayoutFile {
                     older.remove_tab(path);
                 }
             }
-            (older, Some(l.dock))
+            (older, Some(mid))
         };
-        let (more_popouts, popouts) = l.popouts.into_iter().partition(|p| later_pane(p.pane));
+        let (newer_popouts, rest): (Vec<Popout>, Vec<Popout>) =
+            l.popouts.into_iter().partition(|p| newest_pane(p.pane));
+        let (more_popouts, popouts) = rest.into_iter().partition(|p| later_pane(p.pane));
         LayoutFile {
             dock,
             popouts,
             panes,
             more_popouts,
+            all_panes,
+            newer_popouts,
             previews: l.previews,
             took_multiview: l.took_multiview,
         }
@@ -1205,5 +1248,50 @@ mod tests {
             !text.contains("panes") && !text.contains("more_popouts"),
             "{text}"
         );
+        // The Overrides docked, a second preview, both read by 0.24 as before.
+        let mut l = Layout::default();
+        l.new_preview().unwrap();
+        l.open(Pane::Overrides);
+        assert!(l.is_docked(Pane::Overrides));
+        let old = check(&l, "the overrides docked");
+        assert_eq!(old.docked_panes().len(), 4);
+        // And popped out.
+        l.pop_out(Pane::Overrides);
+        check(&l, "the overrides popped out");
+    }
+
+    /// 0.25 to 0.51 read `dock`, `popouts`, `panes` and `more_popouts`, and
+    /// give up on the file at a pane they don't know: the Overrides is never
+    /// in those, only in `all_panes` and `newer_popouts`, which they ignore.
+    #[test]
+    fn the_overrides_pane_is_kept_from_where_an_older_newq_reads() {
+        for popped in [false, true] {
+            for second in [false, true] {
+                let mut l = Layout::default();
+                if second {
+                    l.new_preview().unwrap();
+                }
+                l.open(Pane::Overrides);
+                if popped {
+                    l.pop_out(Pane::Overrides);
+                    l.set_popout_geometry(Pane::Overrides, Some([5.0, 6.0]), [300.0, 400.0]);
+                }
+                let text = serde_json::to_string(&l).unwrap();
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                for older in ["dock", "popouts", "panes", "more_popouts"] {
+                    let part = v.get(older).map(|p| p.to_string()).unwrap_or_default();
+                    assert!(!part.contains("Overrides"), "{older}: {text}");
+                }
+                assert!(text.contains("Overrides"), "{text}");
+                // This NewQ has it back where it was.
+                let back = Layout::from_json(&text).unwrap();
+                assert_eq!(back.is_popped_out(Pane::Overrides), popped, "{text}");
+                assert_eq!(back.is_docked(Pane::Overrides), !popped, "{text}");
+                assert_eq!(back.preview_panes().len(), if second { 2 } else { 1 });
+            }
+        }
+        // Without it, nothing new is written.
+        let text = serde_json::to_string(&Layout::default()).unwrap();
+        assert!(!text.contains("all_panes") && !text.contains("newer_popouts"));
     }
 }

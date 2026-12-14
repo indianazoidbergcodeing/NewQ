@@ -142,6 +142,13 @@ pub(super) fn cart_in_operator(st: &UiState) -> bool {
     st.layout.is_open(Pane::Cart) && !st.layout.is_popped_out(Pane::Cart)
 }
 
+/// Whether the Operator view has the Overrides down its right: open
+/// (Window ▸ Overrides, Ctrl+Shift+O, the pane the classic interface docks)
+/// and not in a window of its own.
+pub(super) fn overrides_in_operator(st: &UiState) -> bool {
+    st.layout.is_open(Pane::Overrides) && !st.layout.is_popped_out(Pane::Overrides)
+}
+
 /// How tall the Operator view's cart is at first: two rows of buttons.
 const CART_HEIGHT: f32 = 190.0;
 
@@ -421,6 +428,29 @@ fn operator(
                     gear(ui, show, engine, st);
                 });
         });
+    // The masters down the right, beside what is running.
+    if overrides_in_operator(st) {
+        egui::Panel::right("modern_overrides")
+            .resizable(true)
+            .default_size(420.0)
+            .min_size(300.0)
+            .show(ui, |ui| {
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("operator_overrides"), ui.max_rect()));
+                ui.add_space(4.0);
+                ui.label(RichText::new("OVERRIDES").small().weak())
+                    .on_hover_text(format!(
+                        "Master faders on top of every cue. {} (Ctrl+Shift+O) puts them away.",
+                        settings::OVERRIDES_ITEM.path()
+                    ));
+                egui::ScrollArea::vertical()
+                    .id_salt("modern_overrides_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        super::overrides::panel(ui, show, engine, st, actions)
+                    });
+            });
+    }
     // The cart along the foot, for spot effects beside the GO.
     if cart_in_operator(st) {
         egui::Panel::bottom("modern_cart")

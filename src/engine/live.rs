@@ -57,7 +57,7 @@ impl Engine {
         let gain = if m.fade_in > 0.0 {
             0.0
         } else {
-            db_to_gain(m.volume_db)
+            db_to_gain(m.volume_db) * self.master_gain(m)
         };
         let matrix = Self::matrix_for(m, 2);
         let (mut voice, live, rate) = match self.audio.spawn_live_voice(

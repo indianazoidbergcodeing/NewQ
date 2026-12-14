@@ -372,6 +372,11 @@ pub const CART_ITEM: MenuItem = MenuItem {
     menu: WINDOW_MENU,
     label: "Cart",
 };
+/// The Window menu's Overrides tick (the pane's own name).
+pub const OVERRIDES_ITEM: MenuItem = MenuItem {
+    menu: WINDOW_MENU,
+    label: "Overrides",
+};
 pub const AUDITION_ITEM: MenuItem = MenuItem {
     menu: WINDOW_MENU,
     label: "Audition",
@@ -1600,6 +1605,7 @@ fn osc_page(ui: &mut Ui, show: &mut Show, st: &UiState) {
 
 fn midi_page(ui: &mut Ui, show: &mut Show, st: &mut UiState, engine: &Engine) {
     let status = &st.remote_status;
+    let masters = fader_masters(show);
     let r = &mut show.remote;
     section(ui, "MIDI input", |ui| {
         ui.checkbox(&mut r.midi, "Listen to a MIDI input");
@@ -1668,20 +1674,59 @@ fn midi_page(ui: &mut Ui, show: &mut Show, st: &mut UiState, engine: &Engine) {
             );
         }
     });
-    faders_section(ui, r, st);
+    faders_section(ui, r, st, &masters);
     timecode_section(ui, r, engine);
 }
 
-/// The show's MIDI faders: a control change to a cue's value, each with a
-/// Learn button that takes the next control change the input hears.
-fn faders_section(ui: &mut Ui, r: &mut RemoteSettings, st: &mut UiState) {
+/// The masters a MIDI fader may move in place of a cue's value: (how the
+/// fader keeps it, `remote::MasterRef::text`; its name; a sound's).
+fn fader_masters(show: &Show) -> Vec<(String, String, bool)> {
+    use crate::remote::MasterRef;
+    let mut v = vec![
+        (
+            MasterRef::Sound.text(),
+            "Master: all sound".to_string(),
+            true,
+        ),
+        (
+            MasterRef::Picture.text(),
+            "Master: all picture".to_string(),
+            false,
+        ),
+    ];
+    v.extend(show.audio_outputs.iter().map(|o| {
+        (
+            MasterRef::Output(o.name.clone()).text(),
+            format!("Master: {}", o.name),
+            true,
+        )
+    }));
+    v.extend(show.outputs.iter().map(|o| {
+        (
+            MasterRef::Display(o.name.clone()).text(),
+            format!("Master: {}", o.name),
+            false,
+        )
+    }));
+    v
+}
+
+/// The show's MIDI faders: a control change to a cue's value (or an
+/// override master, `masters`), each with a Learn button that takes the next
+/// control change the input hears.
+fn faders_section(
+    ui: &mut Ui,
+    r: &mut RemoteSettings,
+    st: &mut UiState,
+    masters: &[(String, String, bool)],
+) {
     use crate::show::{MidiFader, ValueTarget};
     section(ui, &FADERS.heading(), |ui| {
         hint(
             ui,
             "A fader or knob on a MIDI controller moves a cue's level, opacity, position or \
-             scale while it plays (and changes the cue, except in Show mode). Press Learn, \
-             then move the fader.",
+             scale while it plays (and changes the cue, except in Show mode), or one of the \
+             Overrides' masters. Press Learn, then move the fader.",
         );
         if !r.midi {
             warning(ui, "Faders come in on the MIDI input: turn it on above.");
@@ -1689,7 +1734,7 @@ fn faders_section(ui: &mut Ui, r: &mut RemoteSettings, st: &mut UiState) {
         let mut remove = None;
         let learn_now = crate::outside::learning(st, r.midi_faders.len());
         egui::Grid::new("midi_faders")
-            .num_columns(6)
+            .num_columns(7)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 for (i, f) in r.midi_faders.iter_mut().enumerate() {
@@ -1706,18 +1751,61 @@ fn faders_section(ui: &mut Ui, r: &mut RemoteSettings, st: &mut UiState) {
                     {
                         st.fader_learn = (!learning).then_some((i, st.show_epoch));
                     }
-                    ui.label("Cue");
-                    ui.add(egui::TextEdit::singleline(&mut f.cue).desired_width(50.0));
-                    let before = f.target;
-                    egui::ComboBox::from_id_salt(("fader_target", i))
-                        .selected_text(f.target.label())
+                    // A cue's value, or an override master in its place.
+                    let was = f.master.clone();
+                    let chosen = masters
+                        .iter()
+                        .find(|(k, ..)| k.eq_ignore_ascii_case(f.master.trim()))
+                        .map_or_else(
+                            || {
+                                if f.master.trim().is_empty() {
+                                    "Cue".to_string()
+                                } else {
+                                    format!("Master: {} (not in this show)", f.master)
+                                }
+                            },
+                            |(_, name, _)| name.clone(),
+                        );
+                    egui::ComboBox::from_id_salt(("fader_moves", i))
+                        .selected_text(chosen)
                         .show_ui(ui, |ui| {
-                            for t in ValueTarget::OFFERED {
-                                ui.selectable_value(&mut f.target, t, t.label());
+                            ui.selectable_value(&mut f.master, String::new(), "Cue");
+                            for (k, name, _) in masters {
+                                ui.selectable_value(&mut f.master, k.clone(), name);
                             }
-                        });
-                    if f.target != before {
-                        (f.low, f.high) = f.target.default_range();
+                        })
+                        .response
+                        .on_hover_text(
+                            "A cue's value, or one of the Overrides' masters (never a change to \
+                             the show)",
+                        );
+                    if f.master != was {
+                        let sound = masters.iter().find(|(k, ..)| *k == f.master).map(|m| m.2);
+                        if let Some(sound) = sound {
+                            f.target = if sound {
+                                ValueTarget::Level
+                            } else {
+                                ValueTarget::Opacity
+                            };
+                            (f.low, f.high) = f.target.default_range();
+                        }
+                    }
+                    if f.master.trim().is_empty() {
+                        ui.add(egui::TextEdit::singleline(&mut f.cue).desired_width(50.0));
+                        let before = f.target;
+                        egui::ComboBox::from_id_salt(("fader_target", i))
+                            .selected_text(f.target.label())
+                            .show_ui(ui, |ui| {
+                                for t in ValueTarget::OFFERED {
+                                    ui.selectable_value(&mut f.target, t, t.label());
+                                }
+                            });
+                        if f.target != before {
+                            (f.low, f.high) = f.target.default_range();
+                        }
+                    } else {
+                        ui.label("");
+                        ui.label(theme::caption(f.target.label()));
                     }
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut f.low).speed(0.01))

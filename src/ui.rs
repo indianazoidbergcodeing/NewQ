@@ -17,6 +17,7 @@ mod menus;
 pub(crate) mod mpcdi_ui;
 use menus::menu_bar;
 mod modern;
+mod overrides;
 mod preview;
 mod preview_edit;
 mod room_audio;
@@ -1154,6 +1155,9 @@ enum Action {
     FadeOutCue(CueId),
     /// Show or hide a pane.
     TogglePane(Pane),
+    /// Show or hide the Overrides (Ctrl+Shift+O): its pane, and in the new
+    /// interface the Operator view it is drawn in.
+    ToggleOverrides,
     /// One more Preview pane (docked beside the first, or in a window of its
     /// own where there is no dock).
     NewPreview,
@@ -1314,6 +1318,11 @@ enum Action {
     RemoveBus(BusId),
     /// A bus a fade cue moved back at its own level (live: not an edit).
     ResetBus(BusId),
+    /// Move an override master (`crate::masters`): its level and/or its mute
+    /// or black. Live, never an edit: works in Show mode, no undo step.
+    SetMaster(crate::masters::Master, Option<f32>, Option<bool>),
+    /// An override master back to normal.
+    ResetMaster(crate::masters::Master),
     Undo,
     Redo,
     Quit,
@@ -1913,6 +1922,10 @@ fn keyboard(ctx: &egui::Context, show: &Show, st: &UiState, actions: &mut Vec<Ac
         if fresh_key(i, egui::Modifiers::COMMAND, Key::S) {
             actions.push(Action::Save);
         }
+        // Before Ctrl+O, which also matches with Shift held.
+        if fresh_key(i, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::O) {
+            actions.push(Action::ToggleOverrides);
+        }
         if fresh_key(i, egui::Modifiers::COMMAND, Key::O) {
             actions.push(Action::Open);
         }
@@ -2182,6 +2195,9 @@ fn pane_ui(
             });
         }
         Pane::Timeline => timeline::pane(ui, show, engine, st, actions),
+        Pane::Overrides => scrolled(ui, &mut |ui| {
+            overrides::panel(ui, show, engine, st, actions)
+        }),
     }
 }
 
@@ -2571,6 +2587,8 @@ fn status_chips(show: &Show, engine: &Engine, st: &UiState) -> (Vec<StatusChip>,
     use theme::Level;
     let mut news: Vec<StatusChip> = Vec::new();
     let mut facts: Vec<StatusChip> = Vec::new();
+    // First, and always drawn: a master away from normal (the Overrides).
+    news.extend(overrides::chip(show, engine));
     match &engine.ff {
         Some(_) => facts.push(StatusChip::new(
             Level::Good,
@@ -14468,6 +14486,9 @@ fn load_into(
     engine.stop_all(0.0);
     *show = new;
     engine.show_opened();
+    // The override controls are per run: every master back to normal, so a
+    // sound pulled down for one show is never carried into the next.
+    engine.masters_reset();
     engine.forget_lists();
     engine.playhead = show.cues.first().map(|c| c.id);
     st.selected = engine.playhead;
@@ -14711,6 +14732,11 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
                     "Remote: no choice {choice:?} in variant set {set:?}"
                 )),
                 None => engine.log(format!("Remote: there is no variant set {set:?}")),
+            }
+        }
+        Command::Master { which, does } => {
+            if let Err(why) = overrides::remote(show, engine, &which, &does) {
+                engine.log(format!("Remote: {why}"));
             }
         }
         Command::Note(note) => {
@@ -15704,6 +15730,18 @@ fn apply(action: Action, show: &mut Show, engine: &mut Engine, st: &mut UiState)
                 st.layout.toggle(pane);
             }
         }
+        Action::ToggleOverrides => {
+            let opening = !st.layout.is_open(Pane::Overrides);
+            st.layout.toggle(Pane::Overrides);
+            // The new interface draws it beside the Operator view's GO.
+            if opening
+                && st.prefs.new_layout
+                && !st.layout.is_popped_out(Pane::Overrides)
+                && (st.modern_view != modern::View::Operator || st.settings_open())
+            {
+                apply(Action::ShowView(modern::View::Operator), show, engine, st);
+            }
+        }
         Action::NewPreview => {
             let windowed = st.prefs.new_layout || timeline::workspace::replaces_panes(st);
             let made = if windowed {
@@ -16407,6 +16445,12 @@ fn apply(action: Action, show: &mut Show, engine: &mut Engine, st: &mut UiState)
         }
         Action::RemoveBus(id) => show.remove_bus(id),
         Action::ResetBus(id) => engine.reset_bus(id),
+        Action::SetMaster(m, level, off) => {
+            engine.set_master(m, level, off);
+        }
+        Action::ResetMaster(m) => {
+            engine.reset_master(m);
+        }
         Action::RemoveOutput(id) => {
             show.remove_output(id);
             if st.area_edit == Some(id) {

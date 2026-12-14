@@ -133,6 +133,29 @@ pub fn midi_cc(
         .cloned()
         .collect();
     for f in faders {
+        // A fader given a master moves it (never a show edit), not a cue.
+        if !f.master.trim().is_empty() {
+            let Some(v) = f.value_at(value) else { continue };
+            let found = crate::remote::MasterRef::parse(&f.master)
+                .ok_or_else(|| format!("{:?} is no master this NewQ knows", f.master))
+                .and_then(|r| crate::masters::find(show, &r));
+            let key = Said::missing(&f.master);
+            match found {
+                Ok(m) => {
+                    told.first(key, true);
+                    engine.set_master(m, Some(v), None);
+                }
+                Err(e) => {
+                    if told.first(key, false) {
+                        said.push(format!(
+                            "MIDI fader (CC {cc} on channel {}): {e}",
+                            channel + 1
+                        ));
+                    }
+                }
+            }
+            continue;
+        }
         // A fader not yet given a cue moves nothing (never an unnumbered cue).
         if f.cue.trim().is_empty() {
             continue;

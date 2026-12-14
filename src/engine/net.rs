@@ -586,6 +586,7 @@ impl Engine {
             outside: self.outside_now(now),
             draws: Some(self.draws.clone()),
             choices: self.chosen.iter().map(|(s, c)| (*s, *c)).collect(),
+            masters: self.masters_now(),
             ..Default::default()
         }
     }

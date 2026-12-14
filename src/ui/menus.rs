@@ -231,6 +231,46 @@ fn new_interface_windows(ui: &mut Ui, st: &UiState, actions: &mut Vec<Action>) {
             });
         }
     });
+    // The overrides: down the right of the Operator view, or a window of
+    // its own.
+    let title = Pane::Overrides.title();
+    let open = st.layout.is_open(Pane::Overrides);
+    let popped = st.layout.is_popped_out(Pane::Overrides);
+    ui.horizontal(|ui| {
+        let mut shown = open;
+        let r = ui.checkbox(&mut shown, &title).on_hover_text(
+            "The masters: each audio output's level and each display's brightness, on top of \
+             every cue, down the right of the Operator view",
+        );
+        if noted(ui, &format!("{W} ▸ {title}"), r).changed() {
+            actions.push(Action::ToggleOverrides);
+            ui.close();
+        }
+        if open {
+            let gap = (ui.min_rect().min.x + 120.0 - ui.cursor().min.x).max(12.0);
+            ui.scope(|ui| {
+                ui.add_space(gap);
+                let (label, tip) = if popped {
+                    (
+                        "Into the Operator view",
+                        "Put it back down the right of the Operator view",
+                    )
+                } else {
+                    ("Pop out", "Move it to a window of its own")
+                };
+                let r = ui.small_button(label).on_hover_text(tip);
+                if noted(ui, &format!("{W} ▸ {title} ▸ {label}"), r).clicked() {
+                    if popped {
+                        actions.push(Action::DockBack(Pane::Overrides));
+                        actions.push(Action::ShowView(modern::View::Operator));
+                    } else {
+                        actions.push(Action::PopOut(Pane::Overrides));
+                    }
+                    ui.close();
+                }
+            });
+        }
+    });
     let r = item(ui, W, NEW_PREVIEW_WINDOW, None).on_hover_text(
         "A Preview in a window of its own, with its own mode (one display, the multiview or \
          the 3D stage) and display",
@@ -246,7 +286,7 @@ fn new_interface_windows(ui: &mut Ui, st: &UiState, actions: &mut Vec<Action>) {
         .popouts
         .iter()
         .map(|p| p.pane)
-        .filter(|p| *p != Pane::Cart)
+        .filter(|p| !matches!(p, Pane::Cart | Pane::Overrides))
         .collect();
     if !windows.is_empty() {
         ui.separator();

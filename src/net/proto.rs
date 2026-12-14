@@ -300,6 +300,9 @@ pub enum Msg {
     /// Primary to its computers: values set from outside (OSC, MIDI faders)
     /// between heartbeats. An older NewQ reads it as `Unknown`.
     PlayOutside(Box<super::play::OutsideBeat>),
+    /// Primary to its computers: the override controls' masters, the moment
+    /// they change. An older NewQ reads it as `Unknown`.
+    PlayMasters(Box<super::play::MastersBeat>),
     /// Primary to its computers: a piece of the show.
     ShowPart(Box<super::play::ShowPart>),
     /// Primary to a computer: start NewQ again (a role change that needs it).
