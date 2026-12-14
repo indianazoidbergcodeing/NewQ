@@ -5,7 +5,8 @@
 //! test's (`tick`'s `dt`).
 
 use super::*;
-use crate::show::{CueType, Transition, WipeDirection, WipeLook, WipeShape};
+use crate::show::wipes::WipeDirection;
+use crate::show::{CueType, Transition, WipeLook, WipeShape};
 use std::time::{Duration, Instant};
 
 /// A text cue on `home` (and `also`), coming in by `transition` over

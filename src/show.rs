@@ -31,7 +31,7 @@ pub use faders::{MidiFader, ValueTarget};
 pub use masks::{BlendMode, CueMask, MaskChannel, MaskFrom, MaskKind, MaskPicture, MaskShape};
 pub use text_style::{TextBox, TextFont, TextOutline, TextSpan};
 pub use variants::{CueVariants, VariantSet};
-pub use wipes::{WipeAt, WipeDirection, WipeLook, WipeShape};
+pub use wipes::{WipeAt, WipeLook, WipeShape};
 pub mod room;
 pub use room::{Panning, PartMove, Place, PlaceTarget, Placed, Speaker};
 #[cfg(test)]

@@ -7,7 +7,8 @@ use super::*;
 use crate::deep::tests::{gpu, halves, read, target_of};
 use crate::fx::VideoFx;
 use crate::gpu::{DrawGroup, DrawLayer, Geometry, Gpu, LayerTexture, Slot, corner_pin};
-use crate::show::{ColorAdjust, MaskKind, WipeDirection, WipeLook, WipeShape};
+use crate::show::wipes::WipeDirection;
+use crate::show::{ColorAdjust, MaskKind, WipeLook, WipeShape};
 
 const SIZE: (u32, u32) = (64, 48);
 const EIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
