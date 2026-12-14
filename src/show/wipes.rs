@@ -161,7 +161,7 @@ impl WipeLook {
     /// Its soft edge as drawn: 0 to `MAX_SOFT` (one that isn't a number, 0).
     pub fn soft(&self) -> f32 {
         if self.soft.is_finite() {
-            self.soft.max(0.0).min(MAX_SOFT)
+            self.soft.clamp(0.0, MAX_SOFT)
         } else {
             0.0
         }
@@ -185,7 +185,7 @@ impl WipeAt {
             direction: look.direction_for(shape),
             soft: look.soft(),
             progress: if progress.is_finite() {
-                progress.max(0.0).min(1.0)
+                progress.clamp(0.0, 1.0)
             } else {
                 1.0
             },

@@ -14260,7 +14260,7 @@ fn wipe_rows(ui: &mut Ui, shape: crate::show::WipeShape, look: &mut crate::show:
         "How wide the wipe's edge fades, as a share of the way it travels (0: a hard edge)",
     );
     if soft != look.soft() {
-        look.soft = soft.max(0.0).min(crate::show::wipes::MAX_SOFT);
+        look.soft = soft.clamp(0.0, crate::show::wipes::MAX_SOFT);
     }
     ui.end_row();
 }
