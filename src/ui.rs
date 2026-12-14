@@ -14771,17 +14771,12 @@ pub fn remote_edit(
     engine: &mut Engine,
     st: &mut UiState,
 ) -> Result<(), String> {
-    // (armed, flagged) as each cue is to be.
-    let (n, edit): (&str, Box<dyn Fn(&Cue) -> (bool, bool)>) = match cmd {
-        Command::Arm(n) => (n, Box::new(|c: &Cue| (true, c.flagged))),
-        Command::Disarm(n) => (n, Box::new(|c: &Cue| (false, c.flagged))),
-        Command::Flag(n, to) => {
-            let to = *to;
-            (
-                n,
-                Box::new(move |c: &Cue| (c.armed, to.unwrap_or(!c.flagged))),
-            )
-        }
+    // Armed as asked (None: as it is); flagged as asked (None: as it is;
+    // Some(None): turned over).
+    let (n, arm, flag) = match cmd {
+        Command::Arm(n) => (n, Some(true), None),
+        Command::Disarm(n) => (n, Some(false), None),
+        Command::Flag(n, to) => (n, None, Some(*to)),
         _ => return Err("not an edit".into()),
     };
     let targets = remote_targets(show, st, engine, n);
@@ -14803,8 +14798,9 @@ pub fn remote_edit(
         .iter()
         .filter_map(|id| {
             let i = show.cue_index(*id)?;
-            let (armed, flagged) = edit(&show.cues[i]);
             let c = &show.cues[i];
+            let armed = arm.unwrap_or(c.armed);
+            let flagged = flag.map_or(c.flagged, |to: Option<bool>| to.unwrap_or(!c.flagged));
             (c.armed != armed || c.flagged != flagged).then_some((i, armed, flagged))
         })
         .collect();
