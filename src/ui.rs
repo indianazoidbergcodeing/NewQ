@@ -11403,7 +11403,10 @@ fn identity_rows(ui: &mut Ui, cue: &mut Cue, template: bool) {
             // (A flag is one cue's note, never a template's.)
             if !template {
                 ui.label("Flagged");
-                ui.checkbox(&mut cue.flagged, "").on_hover_text(
+                let r = ui.checkbox(&mut cue.flagged, "");
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("inspector_flagged"), r.rect));
+                r.on_hover_text(
                     "Marked to come back to: shown in the list, found by Find's \
                      \"flagged\", Ctrl+G steps to the next one. Saved in the show.",
                 );
@@ -16302,6 +16305,10 @@ mod follow_timecode_tests;
 #[cfg(test)]
 #[path = "ui/audition_tests.rs"]
 mod audition_tests;
+
+#[cfg(test)]
+#[path = "ui/flags_tests.rs"]
+mod flags_tests;
 
 #[cfg(test)]
 #[path = "ui/projection_tests.rs"]
