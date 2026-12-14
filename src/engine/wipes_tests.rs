@@ -66,6 +66,16 @@ fn on(e: &Engine, out: OutputId) -> Vec<(CueId, f32, Option<WipeAt>)> {
         .collect()
 }
 
+/// Its sound's gain now (its level, and the wipes' share).
+fn sound(a: &ActiveCue) -> f32 {
+    db_to_gain(a.volume.value) * a.wipe_gain
+}
+
+/// Its content ended while a wipe was taking it off.
+fn ended_under_wipe(a: &ActiveCue) -> bool {
+    a.wipe_ended
+}
+
 fn active(e: &Engine, id: CueId) -> Option<&ActiveCue> {
     e.active.iter().find(|a| a.cue_id == id)
 }
@@ -118,7 +128,7 @@ fn a_wipe_covers_what_was_there_and_that_stops_when_it_ends() {
             let off = s[0].2.expect("wiped off by the same wipe");
             assert!(off.inverse && (off.progress - want).abs() < 1e-5);
             let old = active(&e, a).unwrap();
-            assert!(old.stopping && old.volume.value < 0.0, "its sound fades");
+            assert!(old.stopping && sound(old) < 1.0, "its sound fades");
         }
         e.tick(&show, 0.99);
         assert_eq!(on(&e, d).len(), 2, "still under it just before the end");
@@ -277,7 +287,7 @@ fn what_a_wipe_covers_fades_out_with_the_wipe() {
 #[test]
 fn what_a_wipe_covers_holds_while_the_wipe_is_held() {
     let (show, d, a, b, mut e) = wiping(Transition::Wipe);
-    let level = |e: &Engine| active(e, a).unwrap().volume.value;
+    let level = |e: &Engine| sound(active(e, a).unwrap());
     let before = level(&e);
     e.active
         .iter_mut()
@@ -387,5 +397,231 @@ fn a_covered_film_that_ends_mid_wipe_holds_its_last_frame() {
         held |= a.elapsed > 0.8;
     }
     assert!(held, "the film reached its end during the wipe");
+    assert!(active(&e, v).is_none(), "and went at its end");
+}
+
+/// `a` on two displays, a 1 s wipe `b` on the first and `c` on the
+/// second: `c` a quarter of a second later, or on the same tick (a group
+/// that starts them together). Each display lets it go when its own wipe
+/// ends; it goes when both have.
+#[test]
+fn two_wipes_on_two_displays_each_take_it_off_their_own() {
+    for together in [false, true] {
+        let mut show = Show::default();
+        let d1 = show.outputs[0].id;
+        let d2 = show.add_display();
+        let a = text(&mut show, d1, &[d2], Transition::Cut, 0.0, Curve::Linear);
+        let group = together.then(|| {
+            let mut g = show.make_cue(CueType::Group, None, show.cues.len());
+            if let CueKind::Group(gc) = &mut g.kind {
+                gc.mode = GroupMode::Timeline;
+            }
+            let id = g.id;
+            show.cues.push(g);
+            id
+        });
+        let b = text(&mut show, d1, &[], Transition::Wipe, 1.0, Curve::Linear);
+        let c = text(&mut show, d2, &[], Transition::Iris, 1.0, Curve::Linear);
+        if let Some(g) = group {
+            for k in [b, c] {
+                let i = show.cue_index(k).unwrap();
+                show.cues[i].parent = Some(g);
+            }
+        }
+        let mut e = Engine::for_tests();
+        fire(&mut e, &show, a);
+        if let Some(g) = group {
+            fire(&mut e, &show, g);
+        } else {
+            fire(&mut e, &show, b);
+            e.tick(&show, 0.25);
+            fire(&mut e, &show, c);
+        }
+        let lag = if together { 0.0 } else { 0.25 };
+        e.tick(&show, 0.5);
+        for d in [d1, d2] {
+            let s = on(&e, d);
+            assert_eq!(s[0].0, a, "{together}: under both: {s:?}");
+            assert!(s[0].2.unwrap().inverse, "{together}: wiped off {d:?}");
+        }
+        assert!(
+            sound(active(&e, a).unwrap()) < 1.0,
+            "its sound goes with them"
+        );
+        e.tick(&show, 1.0 - 0.5 - lag + 0.01);
+        assert!(
+            on(&e, d1).iter().all(|x| x.0 != a),
+            "{together}: gone from the first at its wipe's end: {:?}",
+            on(&e, d1)
+        );
+        if !together {
+            assert!(
+                on(&e, d2).iter().any(|x| x.0 == a),
+                "still under the second"
+            );
+            e.tick(&show, 0.25);
+        }
+        assert!(
+            active(&e, a).is_none(),
+            "{together}: gone at the last wipe's end"
+        );
+    }
+}
+
+/// `a` on two displays, leaving one by a crossfade while a wipe takes it
+/// off the other (in either order): its sound fades with the crossfade,
+/// never cut dead.
+#[test]
+fn a_cue_wiped_off_one_display_and_crossfaded_off_another_fades_its_sound() {
+    for wipe_first in [false, true] {
+        let mut show = Show::default();
+        let d1 = show.outputs[0].id;
+        let d2 = show.add_display();
+        let a = text(&mut show, d1, &[d2], Transition::Cut, 0.0, Curve::Linear);
+        let b = text(&mut show, d1, &[], Transition::Wipe, 2.0, Curve::Linear);
+        let x = text(
+            &mut show,
+            d2,
+            &[],
+            Transition::Crossfade,
+            1.0,
+            Curve::Linear,
+        );
+        let mut e = Engine::for_tests();
+        fire(&mut e, &show, a);
+        let order = if wipe_first { [b, x] } else { [x, b] };
+        fire(&mut e, &show, order[0]);
+        e.tick(&show, 0.1);
+        fire(&mut e, &show, order[1]);
+        e.tick(&show, 0.2);
+        let old = active(&e, a).unwrap();
+        let gain = sound(old);
+        assert!(
+            gain > 0.2 && gain < 1.0,
+            "wipe first {wipe_first}: its sound fades, not cut: {gain}"
+        );
+        assert!(on(&e, d1).iter().any(|y| y.0 == a), "still under the wipe");
+    }
+}
+
+/// An operator's fade-out of what a held wipe covers still fades it.
+#[test]
+fn an_operator_can_fade_out_what_a_held_wipe_covers() {
+    let (show, d, a, b, mut e) = wiping(Transition::Wipe);
+    e.active
+        .iter_mut()
+        .find(|x| x.cue_id == b)
+        .unwrap()
+        .freeze(false, false);
+    e.stop_cue(a, 1.0);
+    e.tick(&show, 0.5);
+    let s = on(&e, d);
+    let old = s.iter().find(|x| x.0 == a).expect("fading");
+    assert!(old.1 < 0.9, "the operator's fade: {s:?}");
+    e.tick(&show, 0.6);
+    let s = on(&e, d);
+    assert!(
+        s.iter().find(|x| x.0 == a).is_none_or(|x| x.1 < 0.01),
+        "{s:?}"
+    );
+}
+
+/// A chain of wipes: `a` covered by `b`, `b` by `c`, and `c` faded out:
+/// `a` fades with it, never left at full to pop.
+#[test]
+fn a_fade_out_down_a_chain_of_wipes_fades_what_is_under() {
+    let (mut show, d, a, b, mut e) = wiping(Transition::Wipe);
+    let c = text(&mut show, d, &[], Transition::Wipe, 4.0, Curve::Linear);
+    fire(&mut e, &show, c);
+    e.tick(&show, 0.1);
+    e.stop_cue(c, 1.0);
+    e.tick(&show, 0.5);
+    let s = on(&e, d);
+    for id in [a, b] {
+        let x = s.iter().find(|x| x.0 == id).expect("still under it");
+        assert!((x.1 - 0.5).abs() < 0.03, "{id:?} fades with it: {s:?}");
+    }
+}
+
+/// A wiping cue held at its level (a ramp that doesn't go down: a dip's or
+/// a display leaving's) is not fading: what it covers keeps its level.
+#[test]
+fn a_wipe_held_at_its_level_is_not_a_fade() {
+    let mut show = Show::default();
+    let d1 = show.outputs[0].id;
+    let d2 = show.add_display();
+    let a = text(&mut show, d1, &[d2], Transition::Cut, 0.0, Curve::Linear);
+    let b = text(&mut show, d1, &[], Transition::Wipe, 2.0, Curve::Linear);
+    let mut e = Engine::for_tests();
+    fire(&mut e, &show, a);
+    fire(&mut e, &show, b);
+    e.tick(&show, 0.2);
+    {
+        let w = e.active.iter_mut().find(|x| x.cue_id == b).unwrap();
+        let v = w.opacity.value;
+        w.opacity.ramp_to(v, 1.0, Curve::Linear);
+        w.stopping = true;
+    }
+    for _ in 0..3 {
+        e.tick(&show, 0.25);
+        let s = on(&e, d1);
+        let x = s.iter().find(|x| x.0 == a).expect("under the wipe");
+        assert_eq!(x.1, 1.0, "{s:?}");
+    }
+}
+
+/// A film covered by a wipe that is already fading itself out before its
+/// end, and ends during the wipe: held, not dropped.
+#[test]
+fn a_covered_film_fading_out_by_itself_is_held_till_the_wipe_ends() {
+    let Some((ff, film)) = crate::media::test_media("testsrc_10s.mp4") else {
+        return;
+    };
+    let mut show = Show::default();
+    let d = show.outputs[0].id;
+    let mut c = show.make_cue(CueType::Video, Some(film), show.cues.len());
+    {
+        let m = c.kind.media_mut().unwrap();
+        m.output = Some(d);
+        m.transition = Transition::Cut;
+        m.fade_in = 0.0;
+        m.fade_out = 0.6;
+        m.end = Some(1.0);
+        m.volume_db = MIN_DB;
+    }
+    let v = c.id;
+    show.cues.push(c);
+    let b = text(&mut show, d, &[], Transition::Wipe, 3.0, Curve::Linear);
+    let mut e = Engine::for_tests();
+    e.ff = Some(ff);
+    e.fire(&show, v);
+    let t0 = Instant::now();
+    let mut last = Instant::now();
+    let mut step = |e: &mut Engine| {
+        std::thread::sleep(Duration::from_millis(10));
+        let dt = last.elapsed().as_secs_f64();
+        last = Instant::now();
+        e.tick(&show, dt);
+    };
+    // Till it fades itself out.
+    while !active(&e, v).is_some_and(|a| a.auto_faded) {
+        assert!(t0.elapsed() < Duration::from_secs(20), "it never faded out");
+        step(&mut e);
+    }
+    fire(&mut e, &show, b);
+    let mut ended = false;
+    while on(&e, d).iter().any(|x| x.0 == b && x.2.is_some()) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "the wipe never ended"
+        );
+        assert!(
+            active(&e, v).is_some(),
+            "the film was dropped part way through the wipe"
+        );
+        ended |= active(&e, v).is_some_and(ended_under_wipe);
+        step(&mut e);
+    }
+    assert!(ended, "the film ended during the wipe");
     assert!(active(&e, v).is_none(), "and went at its end");
 }

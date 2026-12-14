@@ -831,6 +831,7 @@ restart and `adapters::look_every`.
   paced route as any mixed layer (`OutputPreview::mixes`). `wipe_reference` is the CPU's sum.
   Tests (`layer_mix_tests.rs`, lavapipe): every shape × way × hard/soft × five points along,
   every pixel within 2.5/255 of the reference at 8 and 16 bits; nothing at 0 and the plain
-  picture at 1, byte for byte; a wipe with a shape mask; the inverse over another (no band, all at
-  0, the sums alone); the clock's middle; what each wipe means (halves, corners, a round iris on 16:9, a
+  picture at 1, byte for byte; a wipe with a shape mask; the inverse over another at 8 and 16 bits (no band, all at
+  0, the sums alone); the clock's middle (CPU, and drawn at an odd size so a pixel is on it);
+  what each wipe means (halves, corners, a round iris on 16:9, a
   soft ramp); plain again without one. The naga HLSL/MSL test covers the new WGSL.

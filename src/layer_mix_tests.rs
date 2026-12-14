@@ -911,7 +911,11 @@ fn what_a_wipe_covers_is_wiped_off_with_nothing_showing_through_its_edge() {
     let red = solid(&gpu, [255, 0, 0, 255]);
     let green = solid(&gpu, [0, 255, 0, 255]);
     let black = solid(&gpu, [0, 0, 0, 255]);
-    for shape in [WipeShape::Line, WipeShape::Iris, WipeShape::Clock] {
+    let shapes = [WipeShape::Line, WipeShape::Iris, WipeShape::Clock];
+    for (format, shape) in [EIGHT, SIXTEEN]
+        .into_iter()
+        .flat_map(|f| shapes.map(|s| (f, s)))
+    {
         for &direction in shape.directions() {
             for soft in [0.0, 0.3] {
                 for progress in [0.0, 0.3, 0.7] {
@@ -920,7 +924,7 @@ fn what_a_wipe_covers_is_wiped_off_with_nothing_showing_through_its_edge() {
                     off.wipe = off.wipe.map(WipeAt::inverse);
                     let px = draw(
                         &gpu,
-                        EIGHT,
+                        format,
                         vec![
                             layer(&black, 1.0, &PLAIN),
                             layer(&red, 1.0, &off),
@@ -932,7 +936,7 @@ fn what_a_wipe_covers_is_wiped_off_with_nothing_showing_through_its_edge() {
                             let p = at(&px, xx, yy);
                             assert!(
                                 p[0] + p[1] >= 1.0 - 3.0 / 255.0,
-                                "{shape:?} {direction:?} soft {soft} at {progress}: \
+                                "{format:?} {shape:?} {direction:?} soft {soft} at {progress}: \
                                  ({xx}, {yy}) shows what is under both: {p:?}"
                             );
                         }
@@ -968,4 +972,56 @@ fn a_clock_wipe_is_defined_at_its_middle() {
     }
     let w = WipeAt::new(WipeShape::Clock, &WipeLook::default(), 0.0);
     assert_eq!(wipe_reference(&w, (64, 48), [0.5, 0.5]), 0.0);
+}
+
+/// The layers drawn into an 8-bit target of `size` (its own canvas), each
+/// pixel's red, green, blue and alpha 0..1.
+fn draw_sized(gpu: &Gpu, size: (u32, u32), layers: Vec<DrawLayer>) -> Vec<[f32; 4]> {
+    let target = target_of(gpu, EIGHT, size);
+    let view = target.create_view(&Default::default());
+    let pipeline = gpu.compositor.pipeline(&gpu.device, EIGHT);
+    let pin = corner_pin(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let groups = [DrawGroup {
+        layers,
+        geometry: Geometry {
+            canvas: size,
+            warp: pin,
+            pin,
+            mesh: None,
+            slice: Geometry::WHOLE,
+        },
+    }];
+    let cmd = gpu.composite(&pipeline, Slot::Window(0), &view, &groups, None);
+    let bytes = read(gpu, &target, vec![cmd]);
+    let values: Vec<f32> = bytes.iter().map(|b| f32::from(*b) / 255.0).collect();
+    values.as_chunks::<4>().0.to_vec()
+}
+
+/// A clock wipe drawn where a pixel's middle is the display's very middle
+/// (an odd size): a number there (never NaN), as the CPU's sums say, at
+/// each point along it, wiping on and off.
+#[test]
+fn a_clock_wipe_is_drawn_at_the_very_middle() {
+    let Some(gpu) = gpu() else { return };
+    let size = (63, 47);
+    let white = solid(&gpu, [255, 255, 255, 255]);
+    for inverse in [false, true] {
+        for progress in [0.0, 0.25, 0.5, 0.75] {
+            let mut w = WipeAt::new(WipeShape::Clock, &WipeLook::default(), progress);
+            w.inverse = inverse;
+            let mix = LayerMix {
+                wipe: Some(w),
+                ..Default::default()
+            };
+            let px = draw_sized(&gpu, size, vec![layer(&white, 1.0, &mix)]);
+            let mid = px[(23 * size.0 + 31) as usize];
+            assert!(mid.iter().all(|v| v.is_finite()), "{mid:?}");
+            let want = wipe_reference(&w, size, [0.5, 0.5]);
+            assert!(
+                (mid[0] - want).abs() <= 2.5 / 255.0,
+                "inverse {inverse} at {progress}: {} against {want}",
+                mid[0]
+            );
+        }
+    }
 }

@@ -704,9 +704,11 @@ enum EntryAction {
         curve: Curve,
     },
     /// A wipe (`show::wipes`): what it covers is wiped off by the same wipe
-    /// (`ActiveCue::wiped_by`), its sound fading with it, and goes when the
-    /// wipe ends.
-    Wipe,
+    /// on each display it covers (`Screen::wiper`), its sound going with it,
+    /// and goes there when the wipe ends.
+    Wipe {
+        curve: Curve,
+    },
     /// Second half of a dip: remove what is under the matte and fade the matte away.
     Reveal {
         matte: u64,
@@ -725,31 +727,6 @@ pub struct WipeRun {
     /// Its progress, 0 to 1 on the cue's fade curve (a `Param` like its
     /// opacity: it moves with the show's time or its timeline's clock).
     pub progress: Param,
-}
-
-/// What a picture covered by a wipe follows (`ActiveCue::wiped_by`): the
-/// wiping cue's instance, whose wipe takes it off (inverted) on the displays
-/// `on`. It holds what it was showing (a film its last frame) and goes when
-/// that wipe ends or its cue goes; it fades with that cue if that fades.
-#[derive(Clone, Debug)]
-pub(super) struct WipedBy {
-    pub wiper: u64,
-    pub on: Vec<OutputId>,
-    /// Wiped off all its displays (else some: its sound and the others
-    /// stay).
-    pub whole: bool,
-    /// Its opacity and sound level when the wipe began: its sound goes from
-    /// there to silence with the wipe's progress.
-    pub level: f32,
-    pub from_db: f32,
-    /// The wiping cue's opacity before it began to fade out (if it does):
-    /// this fades by the same share.
-    pub wiper_level: f32,
-    /// Wiped off some displays, and the wiping cue fading out: those fade.
-    pub fading: bool,
-    /// Its own content ended during the wipe: what follows it has been
-    /// told, and it holds till the wipe is over.
-    pub ended: bool,
 }
 
 impl WipeRun {
@@ -849,8 +826,13 @@ pub struct ActiveCue {
     /// The wipe it is entering by, while that is under way (`show::wipes`):
     /// its progress ramps 0 to 1 with its levels' time, and is gone at 1.
     pub wipe: Option<WipeRun>,
-    /// Covered by another picture's wipe (`WipedBy`).
-    wiped_by: Option<WipedBy>,
+    /// Wiped off every display it is still on (`Screen::wiper`): its
+    /// sound's share, following the wipes (1 otherwise).
+    wipe_gain: f32,
+    /// Its content ended while a wipe was taking it off: what follows it
+    /// has been told, and it holds (a film its last frame) till the wipe
+    /// is over.
+    wipe_ended: bool,
     /// The instance of the group (all together) whose child this is: its brothers
     /// are not replaced or faded by its entry, since they were meant to play with it.
     together: Option<u64>,
@@ -1228,6 +1210,16 @@ impl ActiveCue {
         }
     }
     /// Whether a ramp of its levels waits for a clock that stands.
+    /// The share of its level it keeps as it fades out to stop (1 unless it
+    /// is: a ramp that goes down, not one that holds it where it is).
+    fn fade_share(&self) -> f32 {
+        match self.opacity.ramp_parts() {
+            Some((from, to, _, _)) if self.stopping && to < from && from > 0.0 => {
+                (self.opacity.value / from).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    }
     fn levels_wait(&self, clocks: &ClockSteps) -> bool {
         self.opacity.waits(clocks)
             || self.volume.waits(clocks)
@@ -4018,7 +4010,8 @@ impl Engine {
             panic: false,
             entry: None,
             wipe: None,
-            wiped_by: None,
+            wipe_gain: 1.0,
+            wipe_ended: false,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4144,7 +4137,8 @@ impl Engine {
             panic: false,
             entry: None,
             wipe: None,
-            wiped_by: None,
+            wipe_gain: 1.0,
+            wipe_ended: false,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4491,7 +4485,7 @@ impl Engine {
                                     0.0
                                 };
                                 if let (Some(shape), true) = (t.wipe_shape(), time > 0.0) {
-                                    active.entry = Some(EntryAction::Wipe);
+                                    active.entry = Some(EntryAction::Wipe { curve: m.curve });
                                     active.wipe = Some(WipeRun::new(m, shape, time));
                                     (0.0, time)
                                 } else {
@@ -4507,7 +4501,7 @@ impl Engine {
                                 // before (a group's, a timeline's).
                                 let wipes = transition.wipe_shape().filter(|_| o.secs > 0.0);
                                 if let (Some(shape), true) = (wipes, active.is_visual()) {
-                                    active.entry = Some(EntryAction::Wipe);
+                                    active.entry = Some(EntryAction::Wipe { curve: m.curve });
                                     active.wipe = Some(WipeRun::new(m, shape, o.secs));
                                 } else if active.is_visual() {
                                     active.wipe = None;
@@ -4900,101 +4894,106 @@ impl Engine {
         }
     }
 
-    /// The pictures wipes cover, kept to their wipes (`WipedBy`): a covered
-    /// one's sound follows the wipe's progress (so it holds while the wipe
-    /// does); it fades with the wiping cue if that fades out; and it goes
-    /// (from the displays the wipe is on) when the wipe ends or its cue
-    /// goes: a second transition over the wiping cue takes it by its end.
+    /// The pictures wipes take off, kept to their wipes, display by display
+    /// (`Screen::wiper`). A tie ends (that display goes) when its wipe is
+    /// over or its wiping cue has gone, or is going everywhere itself (a
+    /// second transition over the wiping cue takes what it covered by that
+    /// one's end). While it lasts the display keeps the share of its level
+    /// the wiping cue keeps as it fades out (`fade_share`), down a chain of
+    /// wipes, multiplying the cue's own (an operator's fade still works); a
+    /// cue wiped off all it is on has its sound follow the wipes
+    /// (`wipe_gain`), so a held or paused wipe holds it too.
     fn tend_wiped(&mut self) {
-        // Each cue's wipe's progress, its opacity, and whether it is fading
-        // out (and how long that has left).
-        let wipers: HashMap<u64, (Option<f32>, f32, bool, f64)> = self
+        // Each cue's wipe's progress and the share of its level it keeps.
+        let info: HashMap<u64, (Option<f32>, f32)> = self
             .active
             .iter()
             .map(|a| {
                 (
                     a.instance,
-                    (
-                        a.wipe.as_ref().map(|w| w.progress.value),
-                        a.opacity.value,
-                        a.stopping && a.opacity.ramping(),
-                        a.opacity.left(),
-                    ),
+                    (a.wipe.as_ref().map(|w| w.progress.value), a.fade_share()),
                 )
             })
             .collect();
-        let mut gone = Vec::new();
-        let mut off = Vec::new();
-        for a in &mut self.active {
-            let Some(w) = &mut a.wiped_by else {
-                continue;
-            };
-            let Some(&(Some(p), op, fading, left)) = wipers.get(&w.wiper) else {
-                // Its wipe over, or its cue gone: it goes from there.
-                if w.whole {
-                    gone.push(a.instance);
-                } else {
-                    off.push(a.instance);
+        // The ties: (covered cue, display) -> the wiping cue.
+        let mut ties: HashMap<(u64, OutputId), u64> = HashMap::new();
+        for a in &self.active {
+            for s in a.screens.iter().filter(|s| !s.gone) {
+                if let Some(w) = s.wiper {
+                    ties.insert((a.instance, s.output), w);
                 }
-                continue;
-            };
-            if !fading {
-                w.wiper_level = op;
             }
-            // The share of its level the wiping cue keeps as it fades out.
-            let k = if fading && w.wiper_level > 0.0 {
-                (op / w.wiper_level).clamp(0.0, 1.0)
-            } else if fading {
-                0.0
+        }
+        if ties.is_empty() {
+            return;
+        }
+        // Which end: their wipe over or their cue gone; then, again, those
+        // whose cue goes everywhere by that.
+        let mut ended: HashSet<(u64, OutputId)> = HashSet::new();
+        let mut going: HashSet<u64> = HashSet::new();
+        loop {
+            let mut more = false;
+            for (k, w) in &ties {
+                let over = info.get(w).is_none_or(|i| i.0.is_none()) || going.contains(w);
+                if over && ended.insert(*k) {
+                    more = true;
+                }
+            }
+            for a in &self.active {
+                let left = a
+                    .screens
+                    .iter()
+                    .filter(|s| !s.gone)
+                    .all(|s| s.wiper.is_some() && ended.contains(&(a.instance, s.output)));
+                if left && a.under_wipe() && going.insert(a.instance) {
+                    more = true;
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        // A display's share: the wiping cue's own, times that cue's share
+        // there if a wipe is taking it off too (to a depth, against rings).
+        fn share(
+            ties: &HashMap<(u64, OutputId), u64>,
+            info: &HashMap<u64, (Option<f32>, f32)>,
+            of: u64,
+            o: OutputId,
+            depth: u32,
+        ) -> f32 {
+            match ties.get(&(of, o)) {
+                Some(w) if depth < 16 => {
+                    info.get(w).map_or(1.0, |i| i.1) * share(ties, info, *w, o, depth + 1)
+                }
+                _ => 1.0,
+            }
+        }
+        for a in &mut self.active {
+            let me = a.instance;
+            let mut gain: Option<f32> = None;
+            for s in a.screens.iter_mut().filter(|s| !s.gone) {
+                let Some(w) = s.wiper else {
+                    continue;
+                };
+                if ended.contains(&(me, s.output)) {
+                    s.gone = true;
+                    s.wiper = None;
+                    s.share = 1.0;
+                    continue;
+                }
+                s.share = share(&ties, &info, me, s.output, 0);
+                let p = info.get(&w).and_then(|i| i.0).unwrap_or(1.0);
+                let g = db_to_gain(Curve::Linear.value(0.0, MIN_DB, f64::from(p), true)) * s.share;
+                gain = Some(gain.map_or(g, |x: f32| x.max(g)));
+            }
+            a.wipe_gain = if a.all_wiped() {
+                gain.unwrap_or(1.0)
             } else {
                 1.0
             };
-            if w.whole {
-                a.opacity.value = w.level * k;
-                let by_wipe = Curve::Linear.value(w.from_db, MIN_DB, f64::from(p), true);
-                a.volume.value = Curve::Linear.value(by_wipe, MIN_DB, f64::from(1.0 - k), true);
-            } else if fading && !w.fading {
-                w.fading = true;
-                for s in a.screens.iter_mut().filter(|s| w.on.contains(&s.output)) {
-                    let mut exit = Param::new(1.0);
-                    exit.ramp_to(0.0, left, Curve::Linear);
-                    s.gone = !exit.ramping();
-                    s.exit = exit.ramping().then_some(exit);
-                }
-            }
         }
-        // What a cue that goes now covered goes with it (a second wipe's end
-        // takes what the first covered).
-        loop {
-            let more: Vec<u64> = self
-                .active
-                .iter()
-                .filter(|a| !gone.contains(&a.instance) && !off.contains(&a.instance))
-                .filter(|a| a.wiped_by.as_ref().is_some_and(|w| gone.contains(&w.wiper)))
-                .map(|a| a.instance)
-                .collect();
-            if more.is_empty() {
-                break;
-            }
-            for i in more {
-                let whole = self
-                    .active
-                    .iter()
-                    .any(|a| a.instance == i && a.wiped_by.as_ref().is_some_and(|w| w.whole));
-                if whole { gone.push(i) } else { off.push(i) }
-            }
-        }
-        for a in &mut self.active {
-            if off.contains(&a.instance)
-                && let Some(w) = a.wiped_by.take()
-            {
-                for s in a.screens.iter_mut().filter(|s| w.on.contains(&s.output)) {
-                    s.gone = true;
-                    s.exit = None;
-                }
-            }
-        }
-        self.active.retain(|a| !gone.contains(&a.instance));
+        self.active.retain(|a| !a.gone_everywhere());
     }
 
     /// Run a cue's entry action once its first frame is on screen. What it
@@ -5006,7 +5005,7 @@ impl Engine {
         // the display, it would clear the display.
         if matches!(
             e,
-            EntryAction::Cut | EntryAction::Crossfade { .. } | EntryAction::Wipe
+            EntryAction::Cut | EntryAction::Crossfade { .. } | EntryAction::Wipe { .. }
         ) && !self.active.iter().any(|a| a.instance == instance)
         {
             return;
@@ -5057,11 +5056,13 @@ impl Engine {
                     }
                 }
             }
-            EntryAction::Wipe => {
+            EntryAction::Wipe { curve } => {
                 for o in &mut self.active {
-                    // What was there before it, as a crossfade's.
+                    // What was there before it, as a crossfade's (one partly
+                    // wiped off already is not stopping: its other displays
+                    // can be wiped too).
                     if o.instance < instance && replaced(o) && !o.stopping && !brother(o) {
-                        o.wiped_from(&here, instance);
+                        o.wiped_from(&here, instance, curve, run);
                     }
                 }
             }
@@ -5999,7 +6000,7 @@ impl Engine {
             let gain = if a.live_frozen {
                 0.0
             } else {
-                db_to_gain(a.volume.value)
+                db_to_gain(a.volume.value) * a.wipe_gain
             };
             let device_lost = a.voice().and_then(|vo| {
                 vo.set_gain(gain);
@@ -6027,14 +6028,15 @@ impl Engine {
             {
                 completed = true;
             }
-            // (One a wipe covers goes when the wipe does: `tend_wiped`.)
-            let under_wipe = a.wiped_by.as_ref().is_some_and(|w| w.whole);
+            // Ended under a wipe, and said so: it holds till the wipe is over
+            // (an automatic fade-out's end or a stop's doesn't drop it).
+            let under_wipe = a.under_wipe();
+            if a.wipe_ended && under_wipe {
+                return true;
+            }
+            // (One a wipe takes off goes when the wipe does: `tend_wiped`.)
             if a.stopping && !a.opacity.ramping() && !a.volume.ramping() && !under_wipe {
                 return false;
-            }
-            // Ended under a wipe, and said so: it holds till the wipe is over.
-            if completed && a.wiped_by.as_ref().is_some_and(|w| w.ended) {
-                return true;
             }
             // Held for the clip that abuts it, which isn't coming after all.
             if a.joined && !joins && !a.stopping {
@@ -6066,8 +6068,8 @@ impl Engine {
                 // Under a wipe, a film holds its last frame (and anything
                 // else what it shows) till the wipe is over: never black
                 // where the wipe hasn't reached.
-                if let Some(w) = a.wiped_by.as_mut().filter(|w| w.whole) {
-                    w.ended = true;
+                if under_wipe {
+                    a.wipe_ended = true;
                     a.held = true;
                     return true;
                 }
@@ -7078,8 +7080,8 @@ impl Engine {
                     // Its own wipe in; or the wipe of the cue covering it
                     // here, inverted, taking it off.
                     wipe: a.wipe.as_ref().map(WipeRun::at).or_else(|| {
-                        let w = a.wiped_by.as_ref().filter(|w| w.on.contains(&output))?;
-                        let by = self.active.iter().find(|x| x.instance == w.wiper)?;
+                        let w = a.wiper_on(output)?;
+                        let by = self.active.iter().find(|x| x.instance == w)?;
                         by.wipe.as_ref().map(|r| r.at().inverse())
                     }),
                 },

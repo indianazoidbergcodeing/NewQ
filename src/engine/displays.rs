@@ -21,6 +21,12 @@ pub(super) struct Screen {
     pub exit: Option<Param>,
     /// Replaced on this display: no longer drawn on it.
     pub gone: bool,
+    /// Covered here by a wipe (`show::wipes`): the wiping cue's instance,
+    /// whose wipe takes it off this display, inverted (`Engine::tend_wiped`).
+    pub wiper: Option<u64>,
+    /// The share of its level it keeps here while wiped: that of the wiping
+    /// cue if it fades out, down a chain of wipes (1 otherwise).
+    pub share: f32,
 }
 
 impl Screen {
@@ -29,6 +35,8 @@ impl Screen {
             output,
             exit: None,
             gone: false,
+            wiper: None,
+            share: 1.0,
         }
     }
 }
@@ -59,7 +67,27 @@ impl ActiveCue {
         self.screens
             .iter()
             .find(|s| s.output == o && !s.gone)
-            .map(|s| s.exit.as_ref().map_or(1.0, |p| p.value))
+            .map(|s| s.exit.as_ref().map_or(1.0, |p| p.value) * s.share)
+    }
+
+    /// The wiping cue a wipe takes it off the display `o` by, if one does.
+    pub(super) fn wiper_on(&self, o: OutputId) -> Option<u64> {
+        self.screens
+            .iter()
+            .find(|s| s.output == o && !s.gone)
+            .and_then(|s| s.wiper)
+    }
+
+    /// A wipe is taking it off some display.
+    pub(super) fn under_wipe(&self) -> bool {
+        self.screens.iter().any(|s| !s.gone && s.wiper.is_some())
+    }
+
+    /// Every display it is still on is being wiped off: its sound follows
+    /// the wipes (`ActiveCue::wipe_gain`) and it goes when they end.
+    pub(super) fn all_wiped(&self) -> bool {
+        let mut on = self.screens.iter().filter(|s| !s.gone).peekable();
+        on.peek().is_some() && on.all(|s| s.wiper.is_some())
     }
 
     /// The displays it is drawn on now (leaving some of them or not).
@@ -74,14 +102,15 @@ impl ActiveCue {
             .collect()
     }
 
-    /// The displays it is fully on (not gone, not leaving).
+    /// The displays it is fully on (not gone, not leaving, not being wiped
+    /// off).
     fn full(&self) -> Vec<OutputId> {
         if self.screens.is_empty() {
             return self.output().into_iter().collect();
         }
         self.screens
             .iter()
-            .filter(|s| !s.gone && s.exit.is_none())
+            .filter(|s| !s.gone && s.exit.is_none() && s.wiper.is_none())
             .map(|s| s.output)
             .collect()
     }
@@ -107,6 +136,7 @@ impl ActiveCue {
             if on.contains(&s.output) {
                 s.gone = true;
                 s.exit = None;
+                s.wiper = None;
             }
         }
         self.leave_sound(Curve::Linear, clock);
@@ -128,7 +158,8 @@ impl ActiveCue {
         if hit.is_empty() {
             return;
         }
-        if hit.len() == full.len() && !self.leaving() {
+        // (Wiped off another display meanwhile: that one goes with its wipe.)
+        if hit.len() == full.len() && !self.leaving() && !self.under_wipe() {
             self.fade_out_and_stop(time, curve);
             self.opacity.follow(clock);
             self.volume.follow(clock);
@@ -148,37 +179,34 @@ impl ActiveCue {
     }
 
     /// Something entering on the displays `on` wipes over it there
-    /// (`show::wipes`): it is wiped off them by that cue's wipe, inverted
-    /// (`Engine::tend_wiped`), what it shows held. Off all of its displays,
-    /// its sound goes with the wipe and it goes at its end; off some, it
-    /// leaves those alone and plays on, with its sound, on the others.
-    pub(super) fn wiped_from(&mut self, on: &[OutputId], wiper: u64) {
+    /// (`show::wipes`): it is wiped off them by that cue's wipe, inverted,
+    /// each display tied to it (`Screen::wiper`, `Engine::tend_wiped`).
+    /// Once no display is fully its own, its sound goes: with the wipes if
+    /// every one left is being wiped off, else with those it is leaving.
+    pub(super) fn wiped_from(
+        &mut self,
+        on: &[OutputId],
+        wiper: u64,
+        curve: Curve,
+        clock: Option<(u64, f64)>,
+    ) {
+        if self.screens.is_empty()
+            && let Some(o) = self.output()
+        {
+            self.screens.push(Screen::on(o));
+        }
         let full = self.full();
         let hit: Vec<OutputId> = full.iter().copied().filter(|o| on.contains(o)).collect();
         if hit.is_empty() {
             return;
         }
-        let whole = hit.len() == full.len() && !self.leaving();
-        if whole {
-            if self.hold {
-                self.unfreeze(false);
+        for s in &mut self.screens {
+            if hit.contains(&s.output) {
+                s.wiper = Some(wiper);
+                s.share = 1.0;
             }
-            // Its levels as they are, no ramp: the wipe moves its sound.
-            let (o, v) = (self.opacity.value, self.volume.value);
-            self.opacity.ramp_to(o, 0.0, Curve::Linear);
-            self.volume.ramp_to(v, 0.0, Curve::Linear);
-            self.stopping = true;
         }
-        self.wiped_by = Some(super::WipedBy {
-            wiper,
-            on: hit,
-            whole,
-            level: self.opacity.value,
-            from_db: self.volume.value,
-            wiper_level: 1.0,
-            fading: false,
-            ended: false,
-        });
+        self.leave_sound(curve, clock);
     }
 
     /// No longer fully on any display, only leaving some: its sound fades with
@@ -187,15 +215,21 @@ impl ActiveCue {
         if !self.full().is_empty() || self.stopping {
             return;
         }
+        if self.hold {
+            self.unfreeze(false);
+        }
+        // Wiped off all that is left: the wipes take its sound
+        // (`Engine::tend_wiped`) and it goes as they end.
+        if self.all_wiped() {
+            self.stopping = true;
+            return;
+        }
         let left = self
             .screens
             .iter()
             .filter(|s| !s.gone)
             .filter_map(|s| s.exit.as_ref().map(Param::left))
             .fold(0.0, f64::max);
-        if self.hold {
-            self.unfreeze(false);
-        }
         self.volume.ramp_to(MIN_DB, left, curve);
         self.volume.follow(clock);
         let v = self.opacity.value;
