@@ -103,7 +103,7 @@ pub(super) const KEYS: [(&str, &str); 38] = [
     ),
     (
         "Ctrl+G",
-        "Select the next flagged cue in the list (round from the top)",
+        "Select the next flagged cue in the list and put the playhead on it (round from the top)",
     ),
     ("Ctrl+,", "Open / close the settings"),
     (

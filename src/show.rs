@@ -10309,6 +10309,22 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_on_a_cue_of_a_kind_this_newq_cant_read_is_kept() {
+        let json =
+            r#"{"id":7,"number":"7","name":"Later","kind":{"Hologram":{"x":1}},"flagged":true}"#;
+        let c: Cue = serde_json::from_str(json).unwrap();
+        assert!(matches!(c.kind, CueKind::Unknown(_)));
+        assert!(c.flagged, "its flag is read");
+        let back = serde_json::to_string(&c).unwrap();
+        assert!(
+            back.contains("\"flagged\":true") && back.contains("Hologram"),
+            "{back}"
+        );
+        let again: Cue = serde_json::from_str(&back).unwrap();
+        assert!(again.flagged && matches!(again.kind, CueKind::Unknown(_)));
+    }
+
+    #[test]
     fn find_takes_flagged_and_the_next_flagged_goes_round_its_list() {
         let (mut show, _) = three_cues_in_two_lists();
         let ids: Vec<CueId> = show.cues.iter().map(|c| c.id).collect();
@@ -10318,8 +10334,8 @@ mod tests {
         assert_eq!(show.matching_indices(FLAGGED_WORD), vec![0, 2]);
         assert_eq!(show.matching_indices("flag"), vec![0, 2]);
         // Not for any few letters of the word ("a", "ed"), nor "fl".
-        for q in ["a", "ed", "fl", "lagged"] {
-            assert!(show.matching_indices(q).iter().all(|&i| !show.cues[i].flagged || show.cues[i].name.to_lowercase().contains(q)), "{q}");
+        for q in ["ed", "fl", "lagged"] {
+            assert!(show.matching_indices(q).is_empty(), "{q}");
         }
         // From the top, from itself (round to itself: no other), from the next.
         assert_eq!(show.next_flagged(None, 0), Some(ids[0]));

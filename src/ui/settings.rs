@@ -380,7 +380,7 @@ pub const AUDITION_ITEM: MenuItem = MenuItem {
 /// `Engine::has_played`).
 pub const FLAG_ITEM: MenuItem = MenuItem {
     menu: CUE_MENU,
-    label: "Flag",
+    label: "Flag / Unflag",
 };
 pub const NEXT_FLAGGED_ITEM: MenuItem = MenuItem {
     menu: CUE_MENU,

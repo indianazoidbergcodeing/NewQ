@@ -3449,8 +3449,18 @@ fn cue_list(
         // The flagged cues alone (Find's word for them), and back.
         if flag_button {
             let on = flagged_filter(&st.cue_filter);
+            // A toggle: framed, and filled while on.
+            let mut b = egui::Button::new(RichText::new("Flagged").color(if on {
+                theme::TEXT_STRONG
+            } else {
+                theme::TEXT
+            }))
+            .selected(on);
+            if on {
+                b = b.fill(theme::ACCENT_FILL);
+            }
             let r = ui
-                .selectable_label(on, "Flagged")
+                .add(b)
                 .on_hover_text("Show only the flagged cues (Ctrl+G steps to the next one)");
             #[cfg(test)]
             ui.data_mut(|d| d.insert_temp(egui::Id::new("find_flagged"), r.rect));
@@ -16113,7 +16123,8 @@ fn apply(action: Action, show: &mut Show, engine: &mut Engine, st: &mut UiState)
         Action::NextFlagged => {
             match show.next_flagged(st.selected, engine.active_list) {
                 Some(id) => {
-                    // A child folded away in its group is shown.
+                    // A child folded away in its group is shown: unfolded, as
+                    // its arrow does (`ToggleGroup`: saved, a step to undo).
                     if let Some(g) = show.cue(id).and_then(|c| c.parent)
                         && let Some(gi) = show.cue_index(g)
                         && let CueKind::Group(gc) = &mut show.cues[gi].kind

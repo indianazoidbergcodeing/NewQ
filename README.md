@@ -102,11 +102,16 @@ stays on the computer until you send it yourself.
   *Flagged* tick on the inspector's *Basics* tab, or **Ctrl+Shift+F**) and it
   gets an amber flag at the end of its name. Flags are saved in the show (a cue
   not flagged writes nothing, so older shows load as they were). **Ctrl+G**
-  (*Cue ▸ Next flagged cue*) selects the next one, going round; the *Flagged*
+  (*Cue ▸ Next flagged cue*) selects the next one and puts the playhead on it,
+  going round (a group folded over it opens); the *Flagged*
   button by *Find* (or typing "flagged") shows only those; *Cue ▸ Clear all
   flags* takes them all off as one step to undo. QLab's `/cue/<n>/flagged`
   reads and sets a flag over OSC (`1`/`0`, yes/no, `toggle`), and
-  `isChildFlagged` says whether a group has a flagged cue. **Show mode and edit mode:** the **EDIT MODE / SHOW MODE** button at the top
+  `isChildFlagged` says whether a group has a flagged cue. Flagging and arming
+  from a remote work in Show mode too (they run the show; each is a step of its
+  own to undo); in the window, flagging is an edit, refused in Show mode as
+  arming is. On a show network a follower's *Clear played marks* is greyed:
+  the primary's clears them everywhere. **Show mode and edit mode:** the **EDIT MODE / SHOW MODE** button at the top
   right (or *Edit ▸ Show mode*, **Ctrl+Shift+L**) switches between them. In show
   mode nothing in the show can be changed by accident: the inspector, settings,
   the list's editing commands, arming, dropping files, New and Open are all
@@ -3806,7 +3811,7 @@ night is about 3,000 rows.
 | Ctrl+Q                | Quit (asks first while cues play, in Show mode, or with unsaved changes) |
 | Ctrl+F                | Find cues                                       |
 | Ctrl+Shift+F          | Flag the selected cue (all selected) to come back to, or take the flag off |
-| Ctrl+G                | Select the next flagged cue in the list (round from the top) |
+| Ctrl+G                | Select the next flagged cue in the list and put the playhead on it (round from the top) |
 | Ctrl+,                | Open / close the settings                       |
 | Ctrl+Shift+L          | Show mode / edit mode (leaving show mode asks first) |
 | F (pointing at a 3D view) | See all of the 3D stage (double-click does too) |

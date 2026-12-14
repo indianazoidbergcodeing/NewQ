@@ -316,3 +316,48 @@ fn the_inspectors_tick_flags_every_selected_cue_and_takes_every_flag_off() {
         );
     }
 }
+
+#[test]
+fn an_audition_leaves_no_played_mark() {
+    for modern in [false, true] {
+        let mut w = Win::new(modern);
+        w.settle();
+        let b = w.id("b");
+        apply(Action::AuditionCue(b), &mut w.show, &mut w.e, &mut w.st);
+        w.settle();
+        assert!(!w.e.has_played(b), "modern {modern}: heard here alone");
+        assert_eq!(w.marks("b"), (false, false), "modern {modern}");
+        apply(Action::AuditionStopAll, &mut w.show, &mut w.e, &mut w.st);
+    }
+}
+
+#[test]
+fn the_flag_keys_do_nothing_while_typing_in_a_text_box() {
+    for modern in [false, true] {
+        let mut w = Win::new(modern);
+        let i = w.show.cue_index(w.id("c")).unwrap();
+        w.show.cues[i].flagged = true;
+        w.st.json_stale = true;
+        w.settle();
+        w.select("a");
+        w.settle();
+        // Into the Find box.
+        w.key(Key::F, egui::Modifiers::COMMAND);
+        w.settle();
+        assert!(
+            w.ctx.memory(|m| m.has_focus(egui::Id::new("cue_find"))),
+            "modern {modern}: typing in Find"
+        );
+        w.key(Key::F, ctrl_shift());
+        w.key(Key::G, egui::Modifiers::COMMAND);
+        assert!(
+            !w.flagged("a"),
+            "modern {modern}: Ctrl+Shift+F flagged nothing"
+        );
+        assert_eq!(
+            w.st.selected,
+            Some(w.id("a")),
+            "modern {modern}: Ctrl+G went nowhere"
+        );
+    }
+}

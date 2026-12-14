@@ -509,7 +509,8 @@ mixer's load, `media-and-streams.md`'s area).
   flagged fills the box with `show::FLAGGED_WORD` (Find takes it from 3 letters of its start: "fla", "flag"). Actions: `SetFlagged`, `ToggleFlagged` (the
   selection takes the first's opposite), `ClearFlags` (all three in `edits_the_show`: refused in
   Show mode, one undo step each since an action ends the burst), `NextFlagged` (`Show::next_flagged`
-  in the active list, going round; unfolds a folded group; works in Show mode) and `ClearPlayed`
+  in the active list, going round; moves the playhead (`select`); unfolds a folded group as its
+  arrow's `ToggleGroup` does, saved and a step to undo; works in Show mode) and `ClearPlayed`
   (`Engine::clear_played`; works in Show mode, no undo step). Keys: Ctrl+Shift+F (taken before
   Ctrl+F, done only when not typing and no paste dialog), Ctrl+G. Menus: the right-click menu's
   *Flag*/*Unflag* (after the Show-mode cut; noted `menu_flag`), the Cue menu's `FLAG_ITEM`,
@@ -517,3 +518,8 @@ mixer's load, `media-and-streams.md`'s area).
   inspector's Basics: *Flagged* beside *Armed* on its row (no row added; not on a template; noted `inspector_flagged`). OSC: QLab's
   `/cue/x/flagged` becomes `remote::Command::Flag` -> `run_remote` -> `SetFlagged`. Tests:
   `ui/flags_tests.rs` (whole window by mouse and keys, both interfaces, undo).
+  `FLAG_ITEM` reads "Flag / Unflag" (the menu draws it as is); `CLEAR_PLAYED_ITEM` is greyed on a
+  follower (`network::locked`), with a hover saying the primary clears them. Find's *Flagged* is a
+  framed `Button::selected`, filled `theme::ACCENT_FILL` while on. Remote arm/flag: `ui::remote_edit`
+  (`remote.md`). More tests in `flags_tests.rs`: an audition leaves no mark; Ctrl+Shift+F and
+  Ctrl+G do nothing while typing in Find.

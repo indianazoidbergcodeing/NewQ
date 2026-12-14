@@ -620,3 +620,7 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
 - Played marks (Dec 2026): `play::Command::ClearPlayed` (an older NewQ reads `Unknown`) is
   `Engine::clear_played` through the gate; the marks themselves are not in the heartbeat (they grow
   with the show): each computer marks from the commands it does (`show-and-engine.md`).
+  `ShowPart::show` (unwritten at 0; `show_identity(UiState::show_epoch)` with a per-run random) names
+  the primary's show; a follower forgets its marks when it changes (`another_show`, in
+  `app/play.rs::follow_show_identity`) and when it starts to follow (`NetMode::Follower`). Edits keep
+  the identity. Test: `net/play_tests.rs::a_followers_played_marks_go_with_another_show_…`.

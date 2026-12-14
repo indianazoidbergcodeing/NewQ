@@ -553,9 +553,12 @@ fn cue_menu(ui: &mut Ui, show: &Show, st: &UiState, actions: &mut Vec<Action>) {
             actions.push(Action::SetArmed(id, !c.armed));
             ui.close();
         }
-        let flag = if c.flagged { "Unflag" } else { FLAG_ITEM.label };
-        let r = item_enabled(ui, !st.show_mode, C, flag, Some("Ctrl+Shift+F"))
-            .on_hover_text("Mark the selected cues to come back to");
+        let r = item_enabled(ui, !st.show_mode, C, FLAG_ITEM.label, Some("Ctrl+Shift+F"))
+            .on_hover_text(if c.flagged {
+                "Take the selected cues' flags off"
+            } else {
+                "Mark the selected cues to come back to"
+            });
         if r.clicked() {
             actions.push(Action::ToggleFlagged);
             ui.close();
@@ -590,10 +593,16 @@ fn cue_menu(ui: &mut Ui, show: &Show, st: &UiState, actions: &mut Vec<Action>) {
         actions.push(Action::ClearFlags);
         ui.close();
     }
-    let r = item(ui, C, CLEAR_PLAYED_ITEM.label, None).on_hover_text(
-        "Forget which cues have played: their dimmed numbers and ticks go (nothing is \
-         saved in the show)",
-    );
+    // A follower's marks are the primary's to clear (for every computer).
+    let follows = super::network::locked(st);
+    let r = item_enabled(ui, !follows, C, CLEAR_PLAYED_ITEM.label, None)
+        .on_hover_text(
+            "Forget which cues have played: their dimmed numbers and ticks go (nothing is \
+             saved in the show)",
+        )
+        .on_disabled_hover_text(
+            "On a show network the primary clears the played marks, on every computer",
+        );
     if r.clicked() {
         actions.push(Action::ClearPlayed);
         ui.close();

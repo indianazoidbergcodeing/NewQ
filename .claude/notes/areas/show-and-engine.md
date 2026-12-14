@@ -601,13 +601,16 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   `Cue::flagged` (unwritten when false; `set_template` clears it, `apply_template` keeps the cue's
   own), `show::FLAGGED_WORD` (Find matches it as it matches a colour's name), `Show::next_flagged`
   (in one list, going round), `Show::clear_flags`. Played marks are the engine's, never the
-  show's: `Engine::played` (a `HashSet<CueId>`) is filled in `start_with` after the refusals
-  (every way of starting a cue: GO, a group's child, a timeline clip, remote, network) unless
-  started held (`at.hold`: a parked or scrubbed timeline's clip), and by `mark_played` after
-  `tick_inner` for every active cue not held, stopping or a matte (a held clip once let go), read by
-  `has_played`/`played_count`, emptied by `clear_played` (gated: `play::Command::ClearPlayed`, so
-  on a show network it is the primary's and every computer does it) and `show_opened`, pruned by
-  `sync_lists`, and put aside in `ListState` so Test Mode's cues leave none. A follower marks from
-  its own starts (the same commands); one that joins late lacks the marks from before it joined.
-  Tests: `engine/played_tests.rs`, `show.rs` (`a_flag_is_kept_…`, `find_takes_flagged_…`),
+  show's: `Engine::played` (a `HashSet<CueId>`) is filled at the end of `start_with` for a cue that
+  really started (`!failed`: not a file that couldn't be read, not an empty group; every way of
+  starting a cue counts: GO, a group's child, a timeline clip, remote, network). One started held
+  (`at.hold`: a parked or scrubbed timeline's clip, a group timeline opened for a seek) carries
+  `ActiveCue::unmarked` and is marked once, by `mark_played` after `tick_inner`, when it is let go
+  and its run (`run_is_running`: its clip's run, or the group's own) runs. So a clear
+  (`clear_played`, gated: `play::Command::ClearPlayed`, the primary's on a show network) removes a
+  cue still playing too, until it starts again. `forget_played` is the same here alone (a follower
+  given another show: `ShowPart::show`, `net::play::show_identity`/`another_show`, or starting to
+  follow). `show_opened` empties it, `sync_lists` prunes it, `ListState` puts it aside for Test
+  Mode. A follower marks from its own starts (the same commands); one that joins late lacks the
+  marks from before it joined. Tests: `engine/played_tests.rs`, `show.rs` (`a_flag_is_kept_…`, `find_takes_flagged_…`),
   `show/props_tests.rs`.
