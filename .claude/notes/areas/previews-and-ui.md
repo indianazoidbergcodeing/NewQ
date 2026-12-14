@@ -514,6 +514,6 @@ mixer's load, `media-and-streams.md`'s area).
   Ctrl+F, done only when not typing and no paste dialog), Ctrl+G. Menus: the right-click menu's
   *Flag*/*Unflag* (after the Show-mode cut; noted `menu_flag`), the Cue menu's `FLAG_ITEM`,
   `NEXT_FLAGGED_ITEM`, `CLEAR_FLAGS_ITEM`, `CLEAR_PLAYED_ITEM` (`settings::MenuItem`s). The
-  inspector's Basics: *Flagged* (not on a template; noted `inspector_flagged`). OSC: QLab's
+  inspector's Basics: *Flagged* beside *Armed* on its row (no row added; not on a template; noted `inspector_flagged`). OSC: QLab's
   `/cue/x/flagged` becomes `remote::Command::Flag` -> `run_remote` -> `SetFlagged`. Tests:
   `ui/flags_tests.rs` (whole window by mouse and keys, both interfaces, undo).

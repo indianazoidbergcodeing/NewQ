@@ -11406,23 +11406,25 @@ fn identity_rows(ui: &mut Ui, cue: &mut Cue, template: bool) {
                 ui.end_row();
             }
             ui.label("Armed");
-            ui.checkbox(&mut cue.armed, "").on_hover_text(
-                "A disarmed cue is skipped as if it weren't in the list: GO passes over \
-                 it, continues don't fire it, and its group doesn't start it.",
-            );
-            ui.end_row();
-            // (A flag is one cue's note, never a template's.)
-            if !template {
-                ui.label("Flagged");
-                let r = ui.checkbox(&mut cue.flagged, "");
-                #[cfg(test)]
-                ui.data_mut(|d| d.insert_temp(egui::Id::new("inspector_flagged"), r.rect));
-                r.on_hover_text(
-                    "Marked to come back to: shown in the list, found by Find's \
-                     \"flagged\", Ctrl+G steps to the next one. Saved in the show.",
+            // The flag shares the row (a flag is one cue's note, never a
+            // template's), so the rows below stay where they were.
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut cue.armed, "").on_hover_text(
+                    "A disarmed cue is skipped as if it weren't in the list: GO passes over \
+                     it, continues don't fire it, and its group doesn't start it.",
                 );
-                ui.end_row();
-            }
+                if !template {
+                    ui.add_space(16.0);
+                    let r = ui.checkbox(&mut cue.flagged, "Flagged");
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("inspector_flagged"), r.rect));
+                    r.on_hover_text(
+                        "Marked to come back to: shown in the list, found by Find's \
+                         \"flagged\", Ctrl+G steps to the next one. Saved in the show.",
+                    );
+                }
+            });
+            ui.end_row();
             ui.label("Colour");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
