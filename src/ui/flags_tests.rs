@@ -128,6 +128,22 @@ impl Win {
         self.press(r.left_center() + vec2(40.0, 0.0), PointerButton::Primary);
     }
 
+    /// Ctrl-click: add `name` to the selection.
+    fn add_to_selection(&mut self, name: &str) {
+        let p = self.row(name).left_center() + vec2(40.0, 0.0);
+        let m = egui::Modifiers::COMMAND;
+        let b = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: m,
+        };
+        self.frame(vec![Event::PointerMoved(p), Event::ModifiersChanged(m)]);
+        self.frame(vec![b(true)]);
+        self.frame(vec![b(false)]);
+        self.frame(vec![Event::ModifiersChanged(Default::default())]);
+    }
+
     /// A menu item by its path ("Cue ▸ Clear all flags"), clicked after its menu.
     fn menu(&mut self, menu: &str, item: &str) {
         for path in [menu.to_string(), format!("{menu} ▸ {item}")] {
@@ -273,5 +289,30 @@ fn a_played_cue_is_marked_in_the_list_until_the_marks_are_cleared_and_never_save
         w.menu(settings::CUE_MENU, settings::CLEAR_PLAYED_ITEM.label);
         assert_eq!(w.marks("b"), (false, false), "modern {modern}: cleared");
         assert!(!w.st.history.can_undo(), "not a step to undo");
+    }
+}
+
+#[test]
+fn the_inspectors_tick_flags_every_selected_cue_and_takes_every_flag_off() {
+    for modern in [false, true] {
+        let mut w = Win::new(modern);
+        w.settle();
+        w.select("a");
+        w.add_to_selection("c");
+        w.settle();
+        assert_eq!(w.st.selection(&w.show).len(), 2, "modern {modern}");
+        let tick = w.rect("inspector_flagged");
+        w.click_at(tick);
+        assert!(
+            w.flagged("a") && w.flagged("c") && !w.flagged("b"),
+            "modern {modern}: both picked"
+        );
+        w.settle();
+        let tick = w.rect("inspector_flagged");
+        w.click_at(tick);
+        assert!(
+            !w.flagged("a") && !w.flagged("c"),
+            "modern {modern}: and both off again"
+        );
     }
 }

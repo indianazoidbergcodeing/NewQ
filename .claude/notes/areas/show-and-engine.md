@@ -602,7 +602,9 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   own), `show::FLAGGED_WORD` (Find matches it as it matches a colour's name), `Show::next_flagged`
   (in one list, going round), `Show::clear_flags`. Played marks are the engine's, never the
   show's: `Engine::played` (a `HashSet<CueId>`) is filled in `start_with` after the refusals
-  (every way of starting a cue: GO, a group's child, a timeline clip, remote, network), read by
+  (every way of starting a cue: GO, a group's child, a timeline clip, remote, network) unless
+  started held (`at.hold`: a parked or scrubbed timeline's clip), and by `mark_played` after
+  `tick_inner` for every active cue not held, stopping or a matte (a held clip once let go), read by
   `has_played`/`played_count`, emptied by `clear_played` (gated: `play::Command::ClearPlayed`, so
   on a show network it is the primary's and every computer does it) and `show_opened`, pruned by
   `sync_lists`, and put aside in `ListState` so Test Mode's cues leave none. A follower marks from

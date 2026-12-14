@@ -198,7 +198,8 @@ is a piece of a longer entry that covered several areas.
   `qlab.rs`: `flagged` answers `Cue::flagged`; `/cue/x/flagged <bool>` (QLab 5's booleans,
   `qlab_bool`: a number is true unless 0, a word by its first letter N/F/0 or Y/T/1-9, `toggle`)
   and `/cue/x/flagged/toggle` are `Ask::Do(Command::Flag(cue, Option<bool>))`, run by
-  `ui::run_remote` as `Action::SetFlagged` (refused in Show mode, as arming is). `isChildFlagged`
+  `ui::run_remote` as `Action::SetFlagged` (refused in Show mode, as arming is); it and Arm/Disarm
+  set `UiState::json_stale`, so the change is a step and reaches `/updates` clients. `isChildFlagged`
   (in `CUE_KEYS`) for a group and for a list (`#L<n>`); other cues have none. The change reaches
   subscribed clients as any cue edit does (its JSON hash). QLab 5 has no played-state key
   (no `hasPlayed`/`hasFired` in its dictionary), so none is answered. Test

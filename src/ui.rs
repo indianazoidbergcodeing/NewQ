@@ -14727,12 +14727,16 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
                     Command::Arm(_) | Command::Disarm(_) => {
                         let armed = matches!(cmd, Command::Arm(_));
                         apply(Action::SetArmed(id, armed), show, engine, st);
+                        // Changed from outside the window: looked at again
+                        // (the undo step, QLab's updates).
+                        st.json_stale = true;
                     }
                     Command::Flag(_, to) => {
                         let now = show.cue(id).is_some_and(|c| c.flagged);
                         let to = to.unwrap_or(!now);
                         if to != now {
                             apply(Action::SetFlagged(id, to), show, engine, st);
+                            st.json_stale = true;
                         }
                     }
                     Command::LoadCue(_) => {

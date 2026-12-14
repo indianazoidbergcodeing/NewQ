@@ -128,3 +128,29 @@ fn on_a_show_network_clearing_the_marks_is_the_primarys_and_reaches_every_comput
     let back: Command = serde_json::from_str(r#"{"do":"clear_played_later"}"#).unwrap();
     assert_eq!(back, Command::Unknown);
 }
+
+#[test]
+fn a_parked_timelines_clips_are_not_played_and_a_running_ones_are() {
+    let (show, list, _) = crate::remote::fixtures::show();
+    let key = crate::timeline::TimelineKey::List(list);
+    let first = show.cues.iter().find(|c| c.list == list).unwrap().id;
+    let mut e = Engine::for_tests();
+    // Scrubbed while stopped, its picture up: shown, held, not played.
+    e.timeline_seek(&show, key, 1.0, true);
+    for _ in 0..3 {
+        e.tick(&show, 0.05);
+    }
+    assert!(
+        e.active.iter().any(|a| a.cue_id == first),
+        "the clip is up, held"
+    );
+    assert!(!e.has_played(first), "parked: not played");
+    // Run from the top (on another engine: a parked clip is let go only
+    // once its picture is ready, which a text isn't here): played.
+    let mut e = Engine::for_tests();
+    e.timeline_run(&show, key);
+    for _ in 0..3 {
+        e.tick(&show, 0.05);
+    }
+    assert!(e.has_played(first));
+}

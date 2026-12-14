@@ -506,7 +506,7 @@ mixer's load, `media-and-streams.md`'s area).
   `theme::WARNING`, no font glyph) at the end of the Name column (`FLAG_W` taken from the name's
   room). No column was added. `cue_marks` (cfg(test)) notes (id, played, flagged) per drawn row.
   Find: `flagged_filter`; a *Flagged* button (noted `find_flagged`) beside Find while any cue is
-  flagged fills the box with `show::FLAGGED_WORD`. Actions: `SetFlagged`, `ToggleFlagged` (the
+  flagged fills the box with `show::FLAGGED_WORD` (Find takes it from 3 letters of its start: "fla", "flag"). Actions: `SetFlagged`, `ToggleFlagged` (the
   selection takes the first's opposite), `ClearFlags` (all three in `edits_the_show`: refused in
   Show mode, one undo step each since an action ends the burst), `NextFlagged` (`Show::next_flagged`
   in the active list, going round; unfolds a folded group; works in Show mode) and `ClearPlayed`

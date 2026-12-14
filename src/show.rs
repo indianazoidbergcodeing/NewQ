@@ -6261,7 +6261,7 @@ impl Show {
             || has(&c.notes)
             || has(c.kind.cue_type().label())
             || c.color.is_some_and(|k| has(k.label()))
-            || (c.flagged && has(FLAGGED_WORD))
+            || (c.flagged && query.chars().count() >= 3 && FLAGGED_WORD.starts_with(query))
             || c.kind
                 .file_media()
                 .and_then(|m| m.file.file_name())
@@ -10317,6 +10317,10 @@ mod tests {
         show.cues[2].flagged = true; // in the other list
         assert_eq!(show.matching_indices(FLAGGED_WORD), vec![0, 2]);
         assert_eq!(show.matching_indices("flag"), vec![0, 2]);
+        // Not for any few letters of the word ("a", "ed"), nor "fl".
+        for q in ["a", "ed", "fl", "lagged"] {
+            assert!(show.matching_indices(q).iter().all(|&i| !show.cues[i].flagged || show.cues[i].name.to_lowercase().contains(q)), "{q}");
+        }
         // From the top, from itself (round to itself: no other), from the next.
         assert_eq!(show.next_flagged(None, 0), Some(ids[0]));
         assert_eq!(show.next_flagged(Some(ids[0]), 0), None);

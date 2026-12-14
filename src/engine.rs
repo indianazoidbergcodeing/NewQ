@@ -3998,7 +3998,11 @@ impl Engine {
             return;
         }
         // Played, for the cue list's mark (an audition is its own engine).
-        self.played.insert(id);
+        // One started held (a parked or scrubbed timeline's clip, a group
+        // opened for a seek) is marked once it runs (`mark_played`).
+        if !at.hold {
+            self.played.insert(id);
+        }
         // A timeline's clip: whether its clock keeps its end, and where that is;
         // one that is to loop until the clock ends it is played as a loop.
         // With the file (or words) of the variant choice in use.
@@ -4930,6 +4934,7 @@ impl Engine {
         // their decoders again then (`engine::slices`).
         self.owed_restarts(show);
         self.tick_inner(show, dt);
+        self.mark_played();
         // Where the screens are, from the cues' times this tick.
         self.screens_tick(show, dt);
         // The cues placed in the room, panned by where they are now.
@@ -6641,6 +6646,16 @@ impl Engine {
     /// remote, the show network.)
     pub fn has_played(&self, id: CueId) -> bool {
         self.played.contains(&id)
+    }
+
+    /// Mark what runs now as played: a cue started held (a seek's clips)
+    /// once it is let go. Not a track matte's or a dip's matte.
+    fn mark_played(&mut self) {
+        for a in &self.active {
+            if !a.hold && !a.stopping && !a.is_matte() {
+                self.played.insert(a.cue_id);
+            }
+        }
     }
 
     /// How many cues have played (`has_played`).

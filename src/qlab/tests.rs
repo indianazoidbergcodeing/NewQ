@@ -1305,8 +1305,8 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         answer_of(&show, &mut e, "/cue/1/flagged", vec![]),
         Ok(json!(true))
     );
-    // The two-way half: a client that asked for updates is told the cue changed.
-    st.json_stale = true;
+    // The two-way half: a client that asked for updates is told the cue
+    // changed (the set itself marks the show as changed).
     let ws = workspace_id(st.show_epoch);
     let told = tick(&mut q, &show, &mut e, &st, t0 + UPDATE_EVERY);
     let told = addresses(&told.into_iter().map(|s| s.1).collect::<Vec<_>>());
@@ -1317,7 +1317,6 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         )),
         "{told:?}"
     );
-    st.json_stale = false;
     // Its summary (Companion's cue lists) says so too.
     let lists = answer_of(&show, &mut e, "/cueLists", vec![]).unwrap();
     assert_eq!(lists[0]["cues"][0]["flagged"], json!(true));

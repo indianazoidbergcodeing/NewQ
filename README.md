@@ -1753,7 +1753,7 @@ stays on the computer until you send it yourself.
     | `/cueLists` | each cue list (`uniqueID` `L<id>`, `type` "Cue List") with its cues, a group's inside it |
     | `/runningCues`, `/runningOrPausedCues`, `/selectedCues` | those cues |
     | `/playheadID`, `/cue_id/L<list>/playheadID` | the uniqueID of the cue at the playhead, or `none` |
-    | `/cue/<n>/<key>` (no argument) | that property: `name`, `number`, `notes`, `type`, `colorName`, `armed`, `isRunning`, `isPaused`, `isBroken`, `duration`, `actionElapsed`, `percentActionElapsed`, `preWait`, `continueMode`, `parent`, `uniqueID`, `sliderLevel/0`, `opacity`, `translation`, `scale` and the rest of QLab's usual keys |
+    | `/cue/<n>/<key>` (no argument) | that property: `name`, `number`, `notes`, `type`, `colorName`, `flagged`, `isChildFlagged` (a group's or a list's), `armed`, `isRunning`, `isPaused`, `isBroken`, `duration`, `actionElapsed`, `percentActionElapsed`, `preWait`, `continueMode`, `parent`, `uniqueID`, `sliderLevel/0`, `opacity`, `translation`, `scale` and the rest of QLab's usual keys |
     | `/cue/<n>/valuesForKeys ["number","isRunning",…]` | those properties at once (`/cue/active/…`: each cue playing) |
     | `/cue/<n>/children` | a group's (or `/cue_id/L<list>/…` a list's) cues |
     | `/updates 1` / `/updates 0` | start or stop being told of changes |
