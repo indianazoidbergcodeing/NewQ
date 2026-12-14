@@ -93,7 +93,20 @@ stays on the computer until you send it yourself.
   "video"), file name or colour; a group stays with the matching child inside
   it, and **Esc** clears the box (and isn't Panic while you're typing in it).
   *Edit ▸ Renumber cues* numbers them 1, 2, 3 down the list (a group's
-  children 3.1, 3.2), and can be undone. **Show mode and edit mode:** the **EDIT MODE / SHOW MODE** button at the top
+  children 3.1, 3.2), and can be undone. **Played marks and flags (rehearsals):** a cue
+  that has played since the show was opened has its number dimmed and a small
+  tick beside it, in both interfaces, so you can see how far a run got;
+  *Cue ▸ Clear played marks* starts afresh (they are never saved, and a
+  test's cues leave none; on a show network the primary's clear counts on every
+  computer). Flag a cue to come back to it (right-click ▸ *Flag*, the
+  *Flagged* tick on the inspector's *Basics* tab, or **Ctrl+Shift+F**) and it
+  gets an amber flag at the end of its name. Flags are saved in the show (a cue
+  not flagged writes nothing, so older shows load as they were). **Ctrl+G**
+  (*Cue ▸ Next flagged cue*) selects the next one, going round; the *Flagged*
+  button by *Find* (or typing "flagged") shows only those; *Cue ▸ Clear all
+  flags* takes them all off as one step to undo. QLab's `/cue/<n>/flagged`
+  reads and sets a flag over OSC (`1`/`0`, yes/no, `toggle`), and
+  `isChildFlagged` says whether a group has a flagged cue. **Show mode and edit mode:** the **EDIT MODE / SHOW MODE** button at the top
   right (or *Edit ▸ Show mode*, **Ctrl+Shift+L**) switches between them. In show
   mode nothing in the show can be changed by accident: the inspector, settings,
   the list's editing commands, arming, dropping files, New and Open are all
@@ -3792,6 +3805,8 @@ night is about 3,000 rows.
 | Ctrl+Shift+S          | Save as                                         |
 | Ctrl+Q                | Quit (asks first while cues play, in Show mode, or with unsaved changes) |
 | Ctrl+F                | Find cues                                       |
+| Ctrl+Shift+F          | Flag the selected cue (all selected) to come back to, or take the flag off |
+| Ctrl+G                | Select the next flagged cue in the list (round from the top) |
 | Ctrl+,                | Open / close the settings                       |
 | Ctrl+Shift+L          | Show mode / edit mode (leaving show mode asks first) |
 | F (pointing at a 3D view) | See all of the 3D stage (double-click does too) |

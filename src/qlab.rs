@@ -222,7 +222,7 @@ pub enum Ask {
 
 /// The cue properties a query (`/cue/<n>/<key>`) or `valuesForKeys` answers,
 /// as QLab names them.
-pub const CUE_KEYS: [&str; 38] = [
+pub const CUE_KEYS: [&str; 39] = [
     "uniqueID",
     "number",
     "name",
@@ -232,6 +232,7 @@ pub const CUE_KEYS: [&str; 38] = [
     "type",
     "colorName",
     "flagged",
+    "isChildFlagged",
     "armed",
     "isRunning",
     "isPaused",
@@ -456,6 +457,21 @@ fn cue_ask(cue: &str, rest: &[&str], args: &[OscValue]) -> Option<Ask> {
     if sign.is_some() {
         return None;
     }
+    // A flag set (QLab 5: a boolean, `toggle`, or `/flagged/toggle`); with
+    // no argument it is read, below.
+    match rest {
+        ["flagged", "toggle"] if args.is_empty() => {
+            return Some(Ask::Do(Command::Flag(cue.to_string(), None)));
+        }
+        ["flagged"] if !args.is_empty() => {
+            return Some(match qlab_bool(&args[0]) {
+                Some(Flip::To(b)) => Ask::Do(Command::Flag(cue.to_string(), Some(b))),
+                Some(Flip::Toggle) => Ask::Do(Command::Flag(cue.to_string(), None)),
+                None => Ask::Bad("flagged wants true or false (1 or 0, yes or no) or toggle".into()),
+            });
+        }
+        _ => {}
+    }
     match rest {
         ["valuesforkeys"] => Some(values_ask(cue, args)),
         ["children"] => Some(Ask::Children(cue.to_string())),
@@ -501,6 +517,33 @@ fn cue_ask(cue: &str, rest: &[&str], args: &[OscValue]) -> Option<Ask> {
             key: (*key).to_string(),
         }),
         _ => None,
+    }
+}
+
+/// A boolean argument as QLab 5 reads one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Flip {
+    To(bool),
+    Toggle,
+}
+
+/// QLab 5's booleans: a number is true unless 0; a string is false when it
+/// begins with N, F or 0, true with Y, T or 1-9, and `toggle` turns it over.
+/// None for anything else (an empty string, "maybe").
+fn qlab_bool(v: &OscValue) -> Option<Flip> {
+    match v {
+        OscValue::Number(n) => (!n.is_nan()).then_some(Flip::To(*n != 0.0)),
+        OscValue::Text(t) => {
+            let t = t.trim();
+            if t.eq_ignore_ascii_case("toggle") {
+                return Some(Flip::Toggle);
+            }
+            match t.chars().next()? {
+                'N' | 'n' | 'F' | 'f' | '0' => Some(Flip::To(false)),
+                'Y' | 'y' | 'T' | 't' | '1'..='9' => Some(Flip::To(true)),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -731,7 +774,16 @@ pub fn cue_value(w: &mut World, c: &Cue, key: &str) -> Option<Value> {
         "notes" => json!(c.notes),
         "type" => json!(type_name(&c.kind)),
         "colorname" => json!(color_name(c.color)),
-        "flagged" | "isloaded" | "isauditioning" | "autoload" => json!(false),
+        "flagged" => json!(c.flagged),
+        // A group's: whether one of its cues is flagged (QLab: a list's,
+        // cart's or group's only).
+        "ischildflagged" => {
+            if !matches!(c.kind, CueKind::Group(_)) {
+                return None;
+            }
+            json!(w.show.cues.iter().any(|k| k.parent == Some(c.id) && k.flagged))
+        }
+        "isloaded" | "isauditioning" | "autoload" => json!(false),
         "armed" => json!(c.armed),
         "isrunning" => json!(running(w, c.id).0),
         "ispaused" => json!(running(w, c.id).1),
@@ -975,6 +1027,10 @@ pub fn answer(ask: &Ask, w: &mut World) -> Option<Result<Value, String>> {
         }
         Ask::Get { cue, key } => {
             if let Some(l) = list_ref(cue).filter(|l| w.show.has_list(*l)) {
+                if key.eq_ignore_ascii_case("isChildFlagged") {
+                    let any = w.show.cues.iter().any(|c| c.list == l && c.flagged);
+                    return Some(Ok(json!(any)));
+                }
                 let d = list_dict(w, l);
                 let found = d
                     .as_object()

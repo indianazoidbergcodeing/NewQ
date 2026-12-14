@@ -14,6 +14,13 @@ release page, and a release is refused if it has none.
   computers (no display computers), pulling the backup's network cable looks the same as the
   primary stopping: the backup takes control, and keeps it when they are connected again. Both
   computers say what happened and when; control never goes back by itself.
+- **Played marks and flagged cues, for rehearsals.** A cue that has played since the show was
+  opened shows it in the cue list (its number dimmed, a small tick), so you can see where the
+  run got to; *Cue ▸ Clear played marks* starts again. Flag any cue to come back to it later
+  (right-click ▸ *Flag*, the inspector's *Flagged* tick, or Ctrl+Shift+F): it gets an amber flag
+  in the list, the flag is saved with the show, Ctrl+G jumps to the next flagged cue, the
+  *Flagged* button by *Find* shows only those, and *Cue ▸ Clear all flags* takes them all off
+  (one undo). Companion and other QLab controllers can read and set a cue's flag over OSC.
 
 ## 0.50.0
 

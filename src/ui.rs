@@ -1287,6 +1287,16 @@ enum Action {
     SetArmed(CueId, bool),
     /// Flip the selected cue between armed and disarmed.
     ToggleArmed,
+    /// Flag a cue to come back to, or take its flag off (`Cue::flagged`).
+    SetFlagged(CueId, bool),
+    /// Flag the selected cues, or take their flags off (the first's opposite).
+    ToggleFlagged,
+    /// Select the next flagged cue in the list being worked, going round.
+    NextFlagged,
+    /// Take every cue's flag off (one undo step).
+    ClearFlags,
+    /// Forget which cues have played (the list's played marks).
+    ClearPlayed,
     /// Collapse or expand a group in the cue list.
     ToggleGroup(CueId),
     /// Wrap a cue in a new group.
@@ -1429,6 +1439,9 @@ impl Action {
                 | Action::Open
                 | Action::SetArmed(..)
                 | Action::ToggleArmed
+                | Action::SetFlagged(..)
+                | Action::ToggleFlagged
+                | Action::ClearFlags
                 | Action::EditGeometry(Some(_))
                 | Action::EditArea(Some(_))
                 | Action::Nudge(_)
@@ -1916,6 +1929,9 @@ fn keyboard(ctx: &egui::Context, show: &Show, st: &UiState, actions: &mut Vec<Ac
         if fresh_key(i, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L) {
             actions.push(Action::ToggleShowMode);
         }
+        // Before Ctrl+F, which also matches with Shift held (and so that
+        // Find doesn't take it while typing).
+        let flag = fresh_key(i, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F);
         if fresh_key(i, egui::Modifiers::COMMAND, Key::F) {
             actions.push(Action::FocusFind);
         }
@@ -2102,6 +2118,13 @@ fn keyboard(ctx: &egui::Context, show: &Show, st: &UiState, actions: &mut Vec<Ac
         }
         if fresh_key(i, egui::Modifiers::COMMAND, Key::D) && !dialog {
             actions.push(Action::Duplicate);
+        }
+        // Flag the selected cues (or take it off); step to the next flagged.
+        if flag && !dialog {
+            actions.push(Action::ToggleFlagged);
+        }
+        if fresh_key(i, egui::Modifiers::COMMAND, Key::G) && !dialog {
+            actions.push(Action::NextFlagged);
         }
         if i.consume_key(egui::Modifiers::COMMAND, Key::ArrowUp) && !dialog {
             actions.push(Action::Move(-1));
@@ -3326,6 +3349,45 @@ fn cue_list_tabs(
     });
 }
 
+/// The room a played mark's tick takes at the end of the number's column.
+const PLAYED_TICK_W: f32 = 12.0;
+/// The room a flag takes at the end of the name's column.
+const FLAG_W: f32 = 16.0;
+
+/// The played mark: a small tick ending just before `right`, centred on `y`.
+fn played_tick(painter: &egui::Painter, right: f32, y: f32) {
+    let x = right - PLAYED_TICK_W + 1.0;
+    painter.line(
+        vec![
+            egui::pos2(x, y),
+            egui::pos2(x + 3.0, y + 3.0),
+            egui::pos2(x + 9.0, y - 3.5),
+        ],
+        Stroke::new(1.5, theme::TEXT_WEAK),
+    );
+}
+
+/// The flag of a flagged cue, in the `FLAG_W` from `x`, centred on `y`: a
+/// pole and a pennant (drawn, so no font has to have the sign).
+fn flag_mark(painter: &egui::Painter, x: f32, y: f32) {
+    let pole = x + 4.0;
+    painter.vline(pole, (y - 7.0)..=(y + 7.0), Stroke::new(1.5, theme::WARNING));
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(pole, y - 7.0),
+            egui::pos2(pole + 10.0, y - 3.5),
+            egui::pos2(pole, y),
+        ],
+        theme::WARNING,
+        Stroke::NONE,
+    ));
+}
+
+/// Whether Find's box asks for the flagged cues alone.
+fn flagged_filter(filter: &str) -> bool {
+    filter.trim().eq_ignore_ascii_case(crate::show::FLAGGED_WORD)
+}
+
 fn cue_list(
     ui: &mut Ui,
     show: &Show,
@@ -3355,13 +3417,15 @@ fn cue_list(
         return;
     }
     // The search box: only the cues that match show.
+    let flag_button = show.cues.iter().any(|c| c.flagged) || flagged_filter(&st.cue_filter);
+    let find_reserve = if flag_button { 150.0 } else { 70.0 };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Find").weak());
         let find = ui.add(
             egui::TextEdit::singleline(&mut st.cue_filter)
                 .id(egui::Id::new("cue_find"))
                 .hint_text("number, name, notes, type or file")
-                .desired_width((ui.available_width() - 70.0).max(80.0)),
+                .desired_width((ui.available_width() - find_reserve).max(80.0)),
         );
         if st.find_focus {
             st.find_focus = false;
@@ -3375,6 +3439,22 @@ fn cue_list(
         }
         if !st.cue_filter.is_empty() && ui.small_button("Clear").clicked() {
             st.cue_filter.clear();
+        }
+        // The flagged cues alone (Find's word for them), and back.
+        if flag_button {
+            let on = flagged_filter(&st.cue_filter);
+            let r = ui
+                .selectable_label(on, "Flagged")
+                .on_hover_text("Show only the flagged cues (Ctrl+G steps to the next one)");
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("find_flagged"), r.rect));
+            if r.clicked() {
+                st.cue_filter = if on {
+                    String::new()
+                } else {
+                    crate::show::FLAGGED_WORD.to_string()
+                };
+            }
         }
         let n = st.selection(show).len();
         if n > 1 {
@@ -3450,6 +3530,8 @@ fn cue_list(
     let row_pitch = ROW_H + ui.spacing().item_spacing.y;
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new("cue_rows"), Vec::<(CueId, egui::Rect)>::new()));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("cue_marks"), Vec::<(CueId, bool, bool)>::new()));
     // The cues picked, and whether rows can be dragged (not in show mode, and
     // not while a search hides most of the list).
     let picked = st.selection(show);
@@ -3696,6 +3778,23 @@ fn cue_list(
                     CueStatus::Idle if at_playhead => ("➡", PLAYHEAD),
                     CueStatus::Idle => ("", PLAYHEAD),
                 };
+                // Played this session (`Engine::has_played`): its number
+                // dimmed, a small tick at the end of the number's column.
+                // Flagged: a flag at the end of the name's. Each keeps its
+                // room from the text.
+                let has_played = engine.has_played(c.id);
+                let mark_room = |i: usize| match i {
+                    COL_NUMBER if has_played => PLAYED_TICK_W,
+                    COL_NAME if c.flagged => FLAG_W,
+                    _ => 0.0,
+                };
+                #[cfg(test)]
+                ui.data_mut(|d| {
+                    d.get_temp_mut_or_default::<Vec<(CueId, bool, bool)>>(egui::Id::new(
+                        "cue_marks",
+                    ))
+                    .push((c.id, has_played, c.flagged))
+                });
                 // The text cut short with "…" where it doesn't fit, and the
                 // whole of it on hover.
                 let pointer = resp.hover_pos();
@@ -3708,7 +3807,7 @@ fn cue_list(
                     // The icon is never cut (it fits its column).
                     let room = match i {
                         COL_ICON => 200.0,
-                        _ => cols[i].1 - 8.0 - dx,
+                        _ => cols[i].1 - 8.0 - dx - mark_room(i),
                     };
                     if text.is_empty() || room <= 0.0 {
                         return;
@@ -3731,7 +3830,18 @@ fn cue_list(
                         Stroke::new(1.0, v.weak_text_color()),
                     );
                 }
-                cell_dx(COL_NUMBER, indent, c.number.clone(), text_color);
+                let number_color = if has_played && live {
+                    theme::TEXT_WEAK
+                } else {
+                    text_color
+                };
+                cell_dx(COL_NUMBER, indent, c.number.clone(), number_color);
+                if has_played {
+                    played_tick(&painter, col_x(COL_ICON, rect.left()), y);
+                }
+                if c.flagged {
+                    flag_mark(&painter, col_x(COL_TARGET, rect.left()) - FLAG_W, y);
+                }
                 // A child's indent is its number's; the icon stays in its column.
                 cell_dx(COL_ICON, 0.0, c.kind.cue_type().icon().into(), text_color);
                 // Its picture or the shape of its sound.
@@ -5820,6 +5930,15 @@ fn cue_context_menu(
     });
     if ui.button(if c.armed { "Disarm" } else { "Arm" }).clicked() {
         actions.push(Action::SetArmed(c.id, !c.armed));
+        ui.close();
+    }
+    let r = ui
+        .button(if c.flagged { "Unflag" } else { "Flag" })
+        .on_hover_text("Mark it to come back to (Ctrl+Shift+F); Ctrl+G steps to the next flagged");
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("menu_flag"), r.rect));
+    if r.clicked() {
+        actions.push(Action::SetFlagged(c.id, !c.flagged));
         ui.close();
     }
     // Several cues picked: group them, or move them into a group, together.
@@ -11281,6 +11400,15 @@ fn identity_rows(ui: &mut Ui, cue: &mut Cue, template: bool) {
                  it, continues don't fire it, and its group doesn't start it.",
             );
             ui.end_row();
+            // (A flag is one cue's note, never a template's.)
+            if !template {
+                ui.label("Flagged");
+                ui.checkbox(&mut cue.flagged, "").on_hover_text(
+                    "Marked to come back to: shown in the list, found by Find's \
+                     \"flagged\", Ctrl+G steps to the next one. Saved in the show.",
+                );
+                ui.end_row();
+            }
             ui.label("Colour");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -14550,6 +14678,7 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
         | Command::FadeOut(ref n)
         | Command::Arm(ref n)
         | Command::Disarm(ref n)
+        | Command::Flag(ref n, _)
         | Command::LoadCue(ref n)
         | Command::PauseCue(ref n)
         | Command::ResumeCue(ref n)
@@ -14582,6 +14711,13 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
                     Command::Arm(_) | Command::Disarm(_) => {
                         let armed = matches!(cmd, Command::Arm(_));
                         apply(Action::SetArmed(id, armed), show, engine, st);
+                    }
+                    Command::Flag(_, to) => {
+                        let now = show.cue(id).is_some_and(|c| c.flagged);
+                        let to = to.unwrap_or(!now);
+                        if to != now {
+                            apply(Action::SetFlagged(id, to), show, engine, st);
+                        }
                     }
                     Command::LoadCue(_) => {
                         engine.control_target(show, ControlAction::Load, id, "Remote");
@@ -15872,6 +16008,53 @@ fn apply(action: Action, show: &mut Show, engine: &mut Engine, st: &mut UiState)
                 show.cues[i].armed = armed;
             }
         }
+        Action::SetFlagged(id, flagged) => {
+            if let Some(i) = show.cue_index(id) {
+                show.cues[i].flagged = flagged;
+            }
+        }
+        Action::ToggleFlagged => {
+            // All the picked cues take the opposite of the first's state.
+            if let Some(i) = sel_idx {
+                let flagged = !show.cues[i].flagged;
+                for id in st.selection(show) {
+                    if let Some(k) = show.cue_index(id) {
+                        show.cues[k].flagged = flagged;
+                    }
+                }
+            }
+        }
+        Action::NextFlagged => {
+            match show.next_flagged(st.selected, engine.active_list) {
+                Some(id) => {
+                    // A child folded away in its group is shown.
+                    if let Some(g) = show.cue(id).and_then(|c| c.parent)
+                        && let Some(gi) = show.cue_index(g)
+                        && let CueKind::Group(gc) = &mut show.cues[gi].kind
+                    {
+                        gc.collapsed = false;
+                    }
+                    select(show, st, engine, Some(id));
+                    st.scroll_to_selected = true;
+                }
+                None => engine.log(
+                    if show.cues.iter().any(|c| c.flagged && c.list == engine.active_list) {
+                        "No other cue in this list is flagged"
+                    } else {
+                        "No cue in this list is flagged"
+                    }
+                    .to_string(),
+                ),
+            }
+        }
+        Action::ClearFlags => {
+            let n = show.clear_flags();
+            engine.log(format!(
+                "Took the flag off {n} cue{}",
+                if n == 1 { "" } else { "s" }
+            ));
+        }
+        Action::ClearPlayed => engine.clear_played(),
         Action::ToggleArmed => {
             // All the picked cues take the opposite of the first's state.
             if let Some(i) = sel_idx {

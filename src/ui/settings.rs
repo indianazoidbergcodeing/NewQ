@@ -376,6 +376,24 @@ pub const AUDITION_ITEM: MenuItem = MenuItem {
     menu: WINDOW_MENU,
     label: "Audition",
 };
+/// The Cue menu's flag items and the played marks' (`Cue::flagged`,
+/// `Engine::has_played`).
+pub const FLAG_ITEM: MenuItem = MenuItem {
+    menu: CUE_MENU,
+    label: "Flag",
+};
+pub const NEXT_FLAGGED_ITEM: MenuItem = MenuItem {
+    menu: CUE_MENU,
+    label: "Next flagged cue",
+};
+pub const CLEAR_FLAGS_ITEM: MenuItem = MenuItem {
+    menu: CUE_MENU,
+    label: "Clear all flags",
+};
+pub const CLEAR_PLAYED_ITEM: MenuItem = MenuItem {
+    menu: CUE_MENU,
+    label: "Clear played marks",
+};
 pub const KEYS_ITEM: MenuItem = MenuItem {
     menu: HELP_MENU,
     label: "Keyboard shortcuts…",

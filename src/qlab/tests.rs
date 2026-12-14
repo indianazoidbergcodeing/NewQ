@@ -1231,3 +1231,131 @@ fn slice_markers_are_answered_as_played_sorted_and_without_the_ones_left_out() {
         Ok(json!(6.0))
     );
 }
+
+#[test]
+fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
+    use Command as C;
+    // QLab 5's booleans: a number (0 false), a word by its first letter, toggle.
+    let flag = |b: Option<bool>| Some(Ask::Do(C::Flag("12".into(), b)));
+    for (args, want) in [
+        (vec![text("Yes")], flag(Some(true))),
+        (vec![text("yippee")], flag(Some(true))),
+        (vec![text("you betcha")], flag(Some(true))),
+        (vec![num(1.0)], flag(Some(true))),
+        (vec![num(0.5)], flag(Some(true))),
+        (vec![text("true")], flag(Some(true))),
+        (vec![text("7")], flag(Some(true))),
+        (vec![text("No")], flag(Some(false))),
+        (vec![text("never")], flag(Some(false))),
+        (vec![text("forget it")], flag(Some(false))),
+        (vec![num(0.0)], flag(Some(false))),
+        (vec![text("00")], flag(Some(false))),
+        (vec![text("false")], flag(Some(false))),
+        (vec![text("toggle")], flag(None)),
+    ] {
+        assert_eq!(ask("/cue/12/flagged", &args), want, "{args:?}");
+    }
+    assert_eq!(ask("/cue/12/flagged/toggle", &[]), flag(None));
+    assert_eq!(
+        ask("/workspace/x/cue/12/flagged", &[num(1.0)]),
+        flag(Some(true))
+    );
+    assert_eq!(ask("/cue/12/flagged", &[]), get("12", "flagged"));
+    assert_eq!(ask("/cue/12/isChildFlagged", &[]), get("12", "ischildflagged"));
+    assert!(matches!(
+        ask("/cue/12/flagged", &[text("maybe")]),
+        Some(Ask::Bad(_))
+    ));
+
+    let mut show = show();
+    let mut e = Engine::for_tests();
+    let mut st = UiState::default();
+    let mut q = Qlab::default();
+    let t0 = Instant::now();
+    let a = Peer::Udp("127.0.0.1:53001".parse().unwrap());
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/updates", vec![num(1.0)])],
+    );
+    assert!(tick(&mut q, &show, &mut e, &st, t0).is_empty());
+    // Read: not flagged; set from outside; read again.
+    assert_eq!(answer_of(&show, &mut e, "/cue/1/flagged", vec![]), Ok(json!(false)));
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/cue/1/flagged", vec![text("yes")])],
+    );
+    assert!(show.cues[0].flagged, "the cue itself is flagged");
+    assert_eq!(answer_of(&show, &mut e, "/cue/1/flagged", vec![]), Ok(json!(true)));
+    // The two-way half: a client that asked for updates is told the cue changed.
+    st.json_stale = true;
+    let ws = workspace_id(st.show_epoch);
+    let told = tick(&mut q, &show, &mut e, &st, t0 + UPDATE_EVERY);
+    let told = addresses(&told.into_iter().map(|s| s.1).collect::<Vec<_>>());
+    assert!(
+        told.contains(&format!(
+            "/update/workspace/{ws}/cue_id/{}",
+            unique_id(show.cues[0].id)
+        )),
+        "{told:?}"
+    );
+    st.json_stale = false;
+    // Its summary (Companion's cue lists) says so too.
+    let lists = answer_of(&show, &mut e, "/cueLists", vec![]).unwrap();
+    assert_eq!(lists[0]["cues"][0]["flagged"], json!(true));
+    // Toggled off, by the address's form.
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/cue/1/flagged/toggle", vec![])],
+    );
+    assert!(!show.cues[0].flagged);
+    // A group (and a list) says whether one of its cues is flagged; another
+    // cue has no such key.
+    let group = |show: &Show, e: &mut Engine| answer_of(show, e, "/cue/2/isChildFlagged", vec![]);
+    assert_eq!(group(&show, &mut e), Ok(json!(false)));
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/cue/2.1/flagged", vec![num(1.0)])],
+    );
+    assert_eq!(group(&show, &mut e), Ok(json!(true)));
+    assert_eq!(
+        answer_of(&show, &mut e, "/cue_id/L0/isChildFlagged", vec![]),
+        Ok(json!(true))
+    );
+    assert_eq!(
+        answer_of(&show, &mut e, "/cue_id/L1/isChildFlagged", vec![]),
+        Ok(json!(false))
+    );
+    assert!(answer_of(&show, &mut e, "/cue/1/isChildFlagged", vec![]).is_err());
+    // In Show mode the show isn't edited, from outside either.
+    st.show_mode = true;
+    drive(
+        &mut q,
+        &mut show,
+        &mut e,
+        &mut st,
+        t0,
+        a,
+        &[("/cue/1/flagged", vec![num(1.0)])],
+    );
+    assert!(!show.cues[0].flagged);
+}

@@ -42,6 +42,9 @@ pub enum Command {
     /// Arm or disarm a cue.
     Arm(String),
     Disarm(String),
+    /// Flag a cue (true), take its flag off (false), or turn it over (None)
+    /// (QLab's `/cue/<n>/flagged`, read by `qlab::ask`).
+    Flag(String, Option<bool>),
     /// Get a cue ready ahead of time, and put the playhead on it.
     LoadCue(String),
     /// Hold a cue where it is, or let it go on.

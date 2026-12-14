@@ -3,8 +3,9 @@
 //! `settings`' `*_MENU` and `MenuItem` constants, so a pointer follows a move.
 
 use super::settings::{
-    CUE_MENU, EDIT_MENU, FILE_MENU, HELP_MENU, KEYS_ITEM, SAVE_AS_ITEM, SETTINGS_MENU,
-    STATISTICS_ITEM, TIMELINE_OPENS_ITEM, TOOLS_MENU, WINDOW_MENU,
+    CLEAR_FLAGS_ITEM, CLEAR_PLAYED_ITEM, CUE_MENU, EDIT_MENU, FILE_MENU, FLAG_ITEM, HELP_MENU,
+    KEYS_ITEM, NEXT_FLAGGED_ITEM, SAVE_AS_ITEM, SETTINGS_MENU, STATISTICS_ITEM,
+    TIMELINE_OPENS_ITEM, TOOLS_MENU, WINDOW_MENU,
 };
 use super::*;
 
@@ -552,6 +553,13 @@ fn cue_menu(ui: &mut Ui, show: &Show, st: &UiState, actions: &mut Vec<Action>) {
             actions.push(Action::SetArmed(id, !c.armed));
             ui.close();
         }
+        let flag = if c.flagged { "Unflag" } else { FLAG_ITEM.label };
+        let r = item_enabled(ui, !st.show_mode, C, flag, Some("Ctrl+Shift+F"))
+            .on_hover_text("Mark the selected cues to come back to");
+        if r.clicked() {
+            actions.push(Action::ToggleFlagged);
+            ui.close();
+        }
         let (label, action) = match (&c.kind, c.parent) {
             (CueKind::Group(_), _) => ("Ungroup", Action::Ungroup(id)),
             (_, None) => ("Wrap in group", Action::GroupCue(id)),
@@ -561,6 +569,28 @@ fn cue_menu(ui: &mut Ui, show: &Show, st: &UiState, actions: &mut Vec<Action>) {
             actions.push(action);
             ui.close();
         }
+    }
+    ui.separator();
+    let flagged = show.cues.iter().any(|c| c.flagged);
+    let r = item_enabled(ui, flagged, C, NEXT_FLAGGED_ITEM.label, Some("Ctrl+G"))
+        .on_hover_text("Select the next flagged cue in this list (round from the top)");
+    if r.clicked() {
+        actions.push(Action::NextFlagged);
+        ui.close();
+    }
+    let r = item_enabled(ui, flagged && !st.show_mode, C, CLEAR_FLAGS_ITEM.label, None)
+        .on_hover_text("Take the flag off every cue (one step to undo)");
+    if r.clicked() {
+        actions.push(Action::ClearFlags);
+        ui.close();
+    }
+    let r = item(ui, C, CLEAR_PLAYED_ITEM.label, None).on_hover_text(
+        "Forget which cues have played: their dimmed numbers and ticks go (nothing is \
+         saved in the show)",
+    );
+    if r.clicked() {
+        actions.push(Action::ClearPlayed);
+        ui.close();
     }
     ui.separator();
     for (label, key, action) in [

@@ -4,7 +4,7 @@
 use super::*;
 
 /// (key, what it does), in the README's order.
-pub(super) const KEYS: [(&str, &str); 36] = [
+pub(super) const KEYS: [(&str, &str); 38] = [
     (
         "Space",
         "GO on a cue list; on a timeline you are working on (a timeline list's tab, or the tracks editor you last clicked in or are pointing at): play / pause it — running, it pauses; paused, parked, at a pause cue or in a loop it does what GO does there; stopped, it runs",
@@ -97,6 +97,14 @@ pub(super) const KEYS: [(&str, &str); 36] = [
         "Quit (asks first while cues play, in Show mode, or with unsaved changes)",
     ),
     ("Ctrl+F", "Find cues"),
+    (
+        "Ctrl+Shift+F",
+        "Flag the selected cue (all selected) to come back to, or take the flag off",
+    ),
+    (
+        "Ctrl+G",
+        "Select the next flagged cue in the list (round from the top)",
+    ),
     ("Ctrl+,", "Open / close the settings"),
     (
         "Ctrl+Shift+L",
