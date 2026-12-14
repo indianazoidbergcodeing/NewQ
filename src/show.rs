@@ -10323,7 +10323,10 @@ mod tests {
         assert_eq!(show.next_flagged(Some(ids[1]), 0), Some(ids[0]));
         // Never into another list; a cue of another list starts from the top.
         assert_eq!(show.next_flagged(Some(ids[2]), 0), Some(ids[0]));
-        assert_eq!(show.next_flagged(Some(ids[0]), show.cues[2].list), Some(ids[2]));
+        assert_eq!(
+            show.next_flagged(Some(ids[0]), show.cues[2].list),
+            Some(ids[2])
+        );
         show.cues[1].flagged = true;
         assert_eq!(show.next_flagged(Some(ids[0]), 0), Some(ids[1]));
         assert_eq!(show.next_flagged(Some(ids[1]), 0), Some(ids[0]));

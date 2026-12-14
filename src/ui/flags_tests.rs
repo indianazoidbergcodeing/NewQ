@@ -196,7 +196,10 @@ fn a_cue_is_flagged_from_the_menu_the_key_and_the_inspector_one_undo_step_each()
         w.select("c");
         w.settle();
         let tick = w.rect("inspector_flagged");
-        assert!(tick.width() > 0.0, "modern {modern}: the inspector shows it");
+        assert!(
+            tick.width() > 0.0,
+            "modern {modern}: the inspector shows it"
+        );
         w.click_at(tick);
         assert!(w.flagged("c"), "modern {modern}: ticked in the inspector");
         w.undo();

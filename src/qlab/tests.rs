@@ -1261,7 +1261,10 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         flag(Some(true))
     );
     assert_eq!(ask("/cue/12/flagged", &[]), get("12", "flagged"));
-    assert_eq!(ask("/cue/12/isChildFlagged", &[]), get("12", "ischildflagged"));
+    assert_eq!(
+        ask("/cue/12/isChildFlagged", &[]),
+        get("12", "ischildflagged")
+    );
     assert!(matches!(
         ask("/cue/12/flagged", &[text("maybe")]),
         Some(Ask::Bad(_))
@@ -1284,7 +1287,10 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
     );
     assert!(tick(&mut q, &show, &mut e, &st, t0).is_empty());
     // Read: not flagged; set from outside; read again.
-    assert_eq!(answer_of(&show, &mut e, "/cue/1/flagged", vec![]), Ok(json!(false)));
+    assert_eq!(
+        answer_of(&show, &mut e, "/cue/1/flagged", vec![]),
+        Ok(json!(false))
+    );
     drive(
         &mut q,
         &mut show,
@@ -1295,7 +1301,10 @@ fn a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks() {
         &[("/cue/1/flagged", vec![text("yes")])],
     );
     assert!(show.cues[0].flagged, "the cue itself is flagged");
-    assert_eq!(answer_of(&show, &mut e, "/cue/1/flagged", vec![]), Ok(json!(true)));
+    assert_eq!(
+        answer_of(&show, &mut e, "/cue/1/flagged", vec![]),
+        Ok(json!(true))
+    );
     // The two-way half: a client that asked for updates is told the cue changed.
     st.json_stale = true;
     let ws = workspace_id(st.show_epoch);

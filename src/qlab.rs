@@ -467,7 +467,9 @@ fn cue_ask(cue: &str, rest: &[&str], args: &[OscValue]) -> Option<Ask> {
             return Some(match qlab_bool(&args[0]) {
                 Some(Flip::To(b)) => Ask::Do(Command::Flag(cue.to_string(), Some(b))),
                 Some(Flip::Toggle) => Ask::Do(Command::Flag(cue.to_string(), None)),
-                None => Ask::Bad("flagged wants true or false (1 or 0, yes or no) or toggle".into()),
+                None => {
+                    Ask::Bad("flagged wants true or false (1 or 0, yes or no) or toggle".into())
+                }
             });
         }
         _ => {}
@@ -781,7 +783,12 @@ pub fn cue_value(w: &mut World, c: &Cue, key: &str) -> Option<Value> {
             if !matches!(c.kind, CueKind::Group(_)) {
                 return None;
             }
-            json!(w.show.cues.iter().any(|k| k.parent == Some(c.id) && k.flagged))
+            json!(
+                w.show
+                    .cues
+                    .iter()
+                    .any(|k| k.parent == Some(c.id) && k.flagged)
+            )
         }
         "isloaded" | "isauditioning" | "autoload" => json!(false),
         "armed" => json!(c.armed),

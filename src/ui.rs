@@ -3371,7 +3371,11 @@ fn played_tick(painter: &egui::Painter, right: f32, y: f32) {
 /// pole and a pennant (drawn, so no font has to have the sign).
 fn flag_mark(painter: &egui::Painter, x: f32, y: f32) {
     let pole = x + 4.0;
-    painter.vline(pole, (y - 7.0)..=(y + 7.0), Stroke::new(1.5, theme::WARNING));
+    painter.vline(
+        pole,
+        (y - 7.0)..=(y + 7.0),
+        Stroke::new(1.5, theme::WARNING),
+    );
     painter.add(egui::Shape::convex_polygon(
         vec![
             egui::pos2(pole, y - 7.0),
@@ -3385,7 +3389,9 @@ fn flag_mark(painter: &egui::Painter, x: f32, y: f32) {
 
 /// Whether Find's box asks for the flagged cues alone.
 fn flagged_filter(filter: &str) -> bool {
-    filter.trim().eq_ignore_ascii_case(crate::show::FLAGGED_WORD)
+    filter
+        .trim()
+        .eq_ignore_ascii_case(crate::show::FLAGGED_WORD)
 }
 
 fn cue_list(
@@ -3531,7 +3537,12 @@ fn cue_list(
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new("cue_rows"), Vec::<(CueId, egui::Rect)>::new()));
     #[cfg(test)]
-    ui.data_mut(|d| d.insert_temp(egui::Id::new("cue_marks"), Vec::<(CueId, bool, bool)>::new()));
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("cue_marks"),
+            Vec::<(CueId, bool, bool)>::new(),
+        )
+    });
     // The cues picked, and whether rows can be dragged (not in show mode, and
     // not while a search hides most of the list).
     let picked = st.selection(show);
@@ -16041,7 +16052,11 @@ fn apply(action: Action, show: &mut Show, engine: &mut Engine, st: &mut UiState)
                     st.scroll_to_selected = true;
                 }
                 None => engine.log(
-                    if show.cues.iter().any(|c| c.flagged && c.list == engine.active_list) {
+                    if show
+                        .cues
+                        .iter()
+                        .any(|c| c.flagged && c.list == engine.active_list)
+                    {
                         "No other cue in this list is flagged"
                     } else {
                         "No cue in this list is flagged"

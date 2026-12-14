@@ -116,7 +116,10 @@ fn on_a_show_network_clearing_the_marks_is_the_primarys_and_reaches_every_comput
     follower.fire(&show, a);
     follower.net_set_mode(NetMode::Follower);
     follower.clear_played();
-    assert!(follower.has_played(a), "an input on a follower is the primary's");
+    assert!(
+        follower.has_played(a),
+        "an input on a follower is the primary's"
+    );
     follower.net_apply(&show, &Command::ClearPlayed, 0.0);
     assert!(!follower.has_played(a));
     // Sent as its name; an older NewQ reads it as a command it doesn't know.

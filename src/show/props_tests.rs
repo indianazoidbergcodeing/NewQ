@@ -123,7 +123,10 @@ fn a_new_cue_starts_with_its_kinds_template_and_keeps_its_own() {
     let template = show.template(CueType::Video).unwrap().clone();
     assert!(template.kind.media().unwrap().file.as_os_str().is_empty());
     assert_eq!(template.hotkey, None, "a template fires nothing");
-    assert!(!template.flagged, "a flag is one cue's note, not its kind's");
+    assert!(
+        !template.flagged,
+        "a flag is one cue's note, not its kind's"
+    );
 
     let c = show.make_cue(CueType::Video, Some(PathBuf::from("/media/new.mp4")), 1);
     assert_ne!(c.id, template.id);

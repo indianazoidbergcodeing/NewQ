@@ -578,8 +578,14 @@ fn cue_menu(ui: &mut Ui, show: &Show, st: &UiState, actions: &mut Vec<Action>) {
         actions.push(Action::NextFlagged);
         ui.close();
     }
-    let r = item_enabled(ui, flagged && !st.show_mode, C, CLEAR_FLAGS_ITEM.label, None)
-        .on_hover_text("Take the flag off every cue (one step to undo)");
+    let r = item_enabled(
+        ui,
+        flagged && !st.show_mode,
+        C,
+        CLEAR_FLAGS_ITEM.label,
+        None,
+    )
+    .on_hover_text("Take the flag off every cue (one step to undo)");
     if r.clicked() {
         actions.push(Action::ClearFlags);
         ui.close();

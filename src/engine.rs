@@ -7,11 +7,11 @@ mod displays;
 pub mod draws;
 #[cfg(test)]
 mod groups_tests;
-#[cfg(test)]
-mod played_tests;
 mod net;
 mod outside;
 mod place;
+#[cfg(test)]
+mod played_tests;
 mod screens;
 mod slices;
 pub use screens::length as screen_cue_length;
