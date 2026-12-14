@@ -114,6 +114,8 @@ const NAME_W: f32 = 110.0;
 const VALUE_W: f32 = 64.0;
 /// And of the mute or black button.
 const OFF_W: f32 = 52.0;
+/// The longest a fader is drawn.
+const FADER_MOST: f32 = 260.0;
 
 fn section(
     ui: &mut Ui,
@@ -168,8 +170,10 @@ fn strip(ui: &mut Ui, m: Master, show: &Show, engine: &Engine, actions: &mut Vec
             r.on_hover_text(text);
         }
         // The fader, filling what the others leave.
-        let room =
-            (ui.available_width() - VALUE_W - OFF_W - 28.0 - 3.0 * theme::space::M).max(60.0);
+        // (At most `FADER_MOST`: a panel that sizes itself to its contents,
+        // as the Operator view's does, would otherwise grow without end.)
+        let room = (ui.available_width() - VALUE_W - OFF_W - 28.0 - 6.0 * theme::space::M)
+            .clamp(60.0, FADER_MOST);
         let (lo, hi) = m.limits();
         let mut v = if sound {
             fader.level

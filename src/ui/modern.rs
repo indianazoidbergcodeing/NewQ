@@ -434,6 +434,7 @@ fn operator(
             .resizable(true)
             .default_size(420.0)
             .min_size(300.0)
+            .max_size(560.0)
             .show(ui, |ui| {
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("operator_overrides"), ui.max_rect()));
