@@ -764,3 +764,61 @@ fn what_was_said_is_forgotten_with_the_show_and_kept_to_a_few_hundred() {
     assert_eq!(said.len(), 0, "another show");
     assert!(said.first("0".into(), false));
 }
+
+/// A MIDI fader given an override master moves it (never the show: no cue,
+/// in Show mode or not); one naming a display the show lacks says so once;
+/// an older NewQ's file (no `master`) is read as before and the field is
+/// written only when set.
+#[test]
+fn a_midi_fader_can_move_an_override_master_and_never_the_show() {
+    use crate::masters::{LEAST_DB, Master};
+    let mut show = Show::default();
+    show.audio_outputs.clear();
+    show.add_audio_output();
+    show.audio_outputs[0].name = "Main PA".into();
+    let main = show.outputs[0].id;
+    let mut sound = MidiFader::new(crate::show::ValueTarget::Level);
+    sound.cc = 7;
+    sound.master = "output/Main PA".into();
+    let mut picture = MidiFader::new(crate::show::ValueTarget::Opacity);
+    picture.cc = 8;
+    picture.master = "display/1".into();
+    let mut gone = MidiFader::new(crate::show::ValueTarget::Opacity);
+    gone.cc = 9;
+    gone.master = "display/Cyc".into();
+    show.remote.midi_faders = vec![sound, picture, gone];
+    let before = serde_json::to_string(&show).unwrap();
+    let mut e = Engine::for_tests();
+    let mut said = Said::default();
+    for may_edit in [true, false] {
+        assert!(midi_cc(&mut show, &mut e, 0, 7, 0, may_edit, &mut said).is_empty());
+        assert_eq!(
+            e.master(Master::Output(show.audio_outputs[0].id)).level,
+            LEAST_DB
+        );
+        assert!(midi_cc(&mut show, &mut e, 0, 8, 64, may_edit, &mut said).is_empty());
+        let l = e.master(Master::Display(main)).level;
+        assert!((l - 64.0 / 127.0).abs() < 1e-4, "{l}");
+        e.masters_reset();
+    }
+    // Said once, until it can.
+    let first = midi_cc(&mut show, &mut e, 0, 9, 10, true, &mut said);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].contains("no display"), "{first:?}");
+    assert!(midi_cc(&mut show, &mut e, 0, 9, 20, true, &mut said).is_empty());
+    assert_eq!(serde_json::to_string(&show).unwrap(), before);
+    // The file: written only when set; an older file reads as before.
+    let text = serde_json::to_string(&show.remote).unwrap();
+    assert!(text.contains(r#""master":"output/Main PA""#), "{text}");
+    let plain = serde_json::to_string(&MidiFader::new(crate::show::ValueTarget::Level)).unwrap();
+    assert!(!plain.contains("master"), "{plain}");
+    let old: MidiFader = serde_json::from_str(
+        r#"{"channel":0,"cc":1,"cue":"3","target":"Opacity","low":0.0,"high":1.0}"#,
+    )
+    .unwrap();
+    assert!(old.master.is_empty());
+    // A later NewQ's kind of master moves nothing, and says so once.
+    show.remote.midi_faders[2].master = "lights/1".into();
+    let later = midi_cc(&mut show, &mut e, 0, 9, 10, true, &mut Said::default());
+    assert_eq!(later.len(), 1, "{later:?}");
+}
