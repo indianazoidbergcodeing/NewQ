@@ -2610,7 +2610,9 @@ fn a_primary_that_quits_says_so_and_is_not_replaced() {
     });
     p.leave();
     // Its NewQ takes a while to close (streams, recordings): its hub pings
-    // on for longer than the grace, then stops without another word.
+    // on for longer than the grace, then stops without another word. (Real
+    // time: the hubs run on their own clocks and threads; no condition
+    // marks "pinged for a while".)
     until(&b, "the backup still following", |v| {
         v.following.as_ref().is_some_and(|f| f.online)
     });
@@ -2632,27 +2634,47 @@ fn a_primary_that_quits_says_so_and_is_not_replaced() {
     assert!(!bv.is_primary(), "taken after the primary said it left");
 }
 
-/// A backup that stalled (its hub's passes over `STALL_GAP` apart) counts the
-/// primary's silence from the moment it goes on, not from before the stall:
-/// what the primary sent meanwhile may not have been read yet.
+/// A backup that stalled (its hub's passes over `STALL_GAP` apart) doesn't
+/// count the stall as the primary's silence, once until the primary is heard
+/// again: passes 1.5 s apart again and again still let a real death show.
+/// What it would beacon of the primary is left alone.
 #[test]
-fn a_backup_that_stalled_counts_the_silence_again() {
+fn a_backup_that_stalled_takes_the_stall_off_the_silence_once() {
     let mut rig = Rig::new();
     let cfg = rig.cfg("Stalled");
-    let me = node::load(&cfg.dir);
+    let mut me = node::load(&cfg.dir);
+    let pid = NodeId(77);
+    me.on = true;
+    me.role = Role::Backup;
+    me.network = Some(node::NetworkId(5));
+    me.primary = Some(pid);
     let (tx, _rx) = crossbeam_channel::unbounded();
     let (out, _events) = crossbeam_channel::unbounded();
     let mut s = State::new(cfg, me, tx, out);
+    assert!(s.me.adopted());
+    let quiet = |s: &State, now| s.failover_facts(now).primary_quiet.unwrap();
     let t0 = Instant::now();
-    let pid = NodeId(77);
-    s.last_pass = Some(t0);
     s.primary_last = Some((pid, t0));
+    s.mind_stall(t0);
     // A pass a tenth of a second on: nothing changes.
     let t1 = t0 + Duration::from_millis(100);
     s.mind_stall(t1);
-    assert_eq!(s.primary_last, Some((pid, t0)));
-    // Five seconds stalled: the silence counts from now.
+    assert_eq!(quiet(&s, t1), Duration::from_millis(100));
+    // Five seconds stalled: not counted.
     let t2 = t1 + Duration::from_secs(5);
     s.mind_stall(t2);
-    assert_eq!(s.primary_last, Some((pid, t2)));
+    assert_eq!(quiet(&s, t2), Duration::from_millis(100));
+    assert_eq!(
+        s.primary_last,
+        Some((pid, t0)),
+        "its beacon's word unchanged"
+    );
+    assert_eq!(s.primary_ms(t2), Some(5100));
+    // Stall after stall, 1.5 s each: the silence grows past any grace.
+    let mut t = t2;
+    for _ in 0..8 {
+        t += Duration::from_millis(1500);
+        s.mind_stall(t);
+    }
+    assert_eq!(quiet(&s, t), Duration::from_millis(100 + 8 * 1500));
 }

@@ -199,6 +199,9 @@ impl App {
         // Variant switches' shared times were of the clock followed until now.
         self.engine.forget_switch_times();
         let stepped_down = self.play.mode == NetMode::Primary && mode == NetMode::Follower;
+        // A show taken from a primary counts for automatic takeover only in
+        // the role it was taken in (a new primary, or none, sends its own).
+        self.play.took_this_run = false;
         if took_control {
             // The old primary's commands still to come are let go: if it is
             // still there it does them itself as it steps down (a send cue

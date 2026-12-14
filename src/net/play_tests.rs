@@ -127,6 +127,16 @@ struct Fail {
     took_at: Option<f64>,
     /// Every backup that took control by itself.
     took: Vec<usize>,
+    /// The computers the show gives a display or sound to
+    /// (`Facts::known_unheard`).
+    named: Vec<usize>,
+    /// Per computer, as the hub keeps them: its last pass (judged tick), the
+    /// primary's last word as it stood then, its stalls (`failover::Stalls`)
+    /// and since when nothing but its turn held it back.
+    last_pass: Vec<Option<f64>>,
+    pass_heard: Vec<Option<f64>>,
+    stalls: Vec<crate::net::failover::Stalls>,
+    clear_since: Vec<Option<f64>>,
     /// Every verdict the backup came to, in order, without repeats.
     verdicts: Vec<crate::net::failover::Verdict>,
     /// The old primary stepped down at this time.
@@ -355,6 +365,10 @@ impl World {
             said: vec![vec![None; n]; n],
             left: vec![None; n],
             terms: vec![1; n],
+            last_pass: vec![None; n],
+            pass_heard: vec![None; n],
+            stalls: vec![Default::default(); n],
+            clear_since: vec![None; n],
             ..Fail::default()
         };
         for i in 0..n {
@@ -387,10 +401,15 @@ impl World {
         Facts {
             me: id(i),
             term: f.terms[i],
-            primary_quiet: ago(f.heard[i][p]),
+            primary_quiet: ago(f.heard[i][p]).map(|q| f.stalls[i].quiet(q)),
+            clear_for: ago(f.clear_since[i]),
             primary_left: f.left[i] == Some(p),
             clock_locked: self.nodes[i].est.as_ref().is_some_and(|e| e.locked()),
             show_from_primary: true,
+            known_unheard: f
+                .named
+                .iter()
+                .any(|&k| k != i && k != p && f.heard[i][k].is_none()),
             others: (0..self.nodes.len())
                 .filter(|k| *k != i && *k != p)
                 .map(|k| {
@@ -411,7 +430,6 @@ impl World {
                     }
                 })
                 .collect(),
-            known_unheard: false,
         }
     }
 
@@ -424,7 +442,23 @@ impl World {
         if !self.fail.backups.contains(&i) || self.dead[i] || self.nodes[i].follower.is_none() {
             return;
         }
+        // Its own stalls, as the hub's `mind_stall`.
+        let p = self.fail.follows[i];
+        let gap = self.fail.last_pass[i].map_or(0.0, |t| now - t);
+        self.fail.last_pass[i] = Some(now);
+        let heard = self.fail.heard[i][p];
+        let heard_again = heard != self.fail.pass_heard[i];
+        self.fail.pass_heard[i] = heard;
+        self.fail.stalls[i].pass(
+            std::time::Duration::from_secs_f64(gap.max(0.0)),
+            heard_again,
+        );
         let v = judge(&setting, &self.facts(now, i));
+        if matches!(v, Verdict::Behind(_) | Verdict::Take) {
+            self.fail.clear_since[i].get_or_insert(now);
+        } else {
+            self.fail.clear_since[i] = None;
+        }
         let class = match v {
             Verdict::Behind(_) => Verdict::Behind(std::time::Duration::ZERO),
             v => v,
@@ -520,8 +554,9 @@ impl World {
                     && who == to
                     && self.frozen(to, now)
                 {
-                    // Read once it goes on.
-                    self.wires.push(b, (from, to, w));
+                    // Read just after it goes on (its first pass comes before
+                    // what waited on its sockets).
+                    self.wires.push(b + 0.005, (from, to, w));
                     continue;
                 }
                 self.deliver(now, from, to, w);
@@ -2998,4 +3033,112 @@ fn a_primary_that_stalls_past_the_grace_comes_back_as_the_backup() {
         w.jumps[2]
     );
     assert!(w.worst <= 1, "{} frames apart at {}", w.worst, w.worst_at);
+}
+
+/// Four computers playing: 0 the primary, 1 and 2 backups (or a backup and a
+/// computer that only plays sound), 3 a display; automatic takeover judged by
+/// `backups`.
+fn four_automatic(seed: u64, backups: &[usize]) -> World {
+    use crate::show::CueType;
+    let mut w = World::new(3, Network::wired(), seed);
+    let s =
+        w.ts.show
+            .make_cue(CueType::Send, None, w.ts.show.cues.len());
+    w.send_cue = Some(s.id);
+    w.ts.show.cues.push(s);
+    w.run(5.0);
+    assert!(w.locked(5.0), "the followers didn't lock");
+    w.judge_from = 5.0;
+    w.acts(&[(5.5, Act::Fire), (5.5, Act::RunTimeline)]);
+    w.automatic_with(5.0, takeover_on(), backups);
+    w
+}
+
+/// The backup and a second computer (another backup, or one playing sound)
+/// are cut off together from the primary and the display. The backup still
+/// hears the second computer, which doesn't hear the primary either; but the
+/// display, heard before and gone quiet with it, last said it heard the
+/// primary: the backup holds (the safe side; the operator can still press
+/// Take control).
+#[test]
+fn a_backup_cut_off_with_another_computer_holds_back() {
+    use crate::net::failover::Verdict;
+    let mut w = four_automatic(70, &[1]);
+    w.run(20.0);
+    for (a, b) in [(0, 1), (0, 2), (3, 1), (3, 2)] {
+        w.fail.cuts.push((a, b, 20.0, f64::INFINITY));
+    }
+    w.run(45.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert!(
+        w.fail.verdicts.contains(&Verdict::LostHearer(id(3))),
+        "{:?}",
+        w.fail.verdicts
+    );
+    assert_eq!(w.leaders(), vec![0]);
+}
+
+/// A backup that froze for 5 s (a stall) while the primary lives, with no
+/// other computer to ask (primary and backup alone): when it goes on, its
+/// first pass comes before it has read what the primary sent meanwhile. Its
+/// count of the silence starts again, so it doesn't take control.
+#[test]
+fn a_frozen_backup_does_not_take_control_on_thawing_while_the_primary_lives() {
+    let mut w = playing_one(71, Network::wired(), |_| {});
+    w.automatic(5.0, takeover_on(), 1);
+    w.run(20.0);
+    w.fail.frozen = Some((1, 20.0, 25.0));
+    w.run(40.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert_eq!(w.leaders(), vec![0]);
+}
+
+/// The show gives a display to computer 2, which is off for the whole run;
+/// primary and backup alone otherwise. The backup can't tell its own cable
+/// from the primary's death, but it expects to hear computer 2: it holds.
+#[test]
+fn a_computer_the_show_names_and_never_heard_holds_a_takeover_back() {
+    use crate::net::failover::Verdict;
+    let mut w = World::new(2, Network::wired(), 72);
+    w.dead[2] = true;
+    w.run(5.0);
+    w.acts(&[(5.5, Act::Fire)]);
+    w.automatic(5.0, takeover_on(), 1);
+    w.fail.named = vec![2];
+    w.run(20.0);
+    w.dead[0] = true;
+    w.run(40.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert!(
+        w.fail.verdicts.contains(&Verdict::Isolated),
+        "{:?}",
+        w.fail.verdicts
+    );
+    // Without the name, losing the primary is enough (two computers).
+    let mut w = World::new(2, Network::wired(), 72);
+    w.dead[2] = true;
+    w.run(5.0);
+    w.acts(&[(5.5, Act::Fire)]);
+    w.automatic(5.0, takeover_on(), 1);
+    w.run(20.0);
+    w.dead[0] = true;
+    w.run(40.0);
+    assert!(w.fail.took_at.is_some(), "{:?}", w.fail.verdicts);
+}
+
+/// Two backups; the display's beacons to the first are lost for a few
+/// seconds as the primary dies, so the first comes clear later than the
+/// second. The second's turn counts from when it came clear, not from the
+/// primary's silence: the first still takes control, and only it.
+#[test]
+fn the_first_backup_takes_control_though_its_display_beacons_were_lost() {
+    let mut w = four_automatic(73, &[1, 2]);
+    w.run(19.5);
+    w.fail.cuts.push((3, 1, 19.5, 25.3));
+    w.run(20.0);
+    w.dead[0] = true;
+    w.run(45.0);
+    assert_eq!(w.fail.took, vec![1], "{:?}", w.fail.verdicts);
+    assert_eq!(w.leaders(), vec![1], "one primary");
+    assert!(all_have(&w, 45.0, true, Some(RunState::Running)));
 }

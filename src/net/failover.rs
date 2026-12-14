@@ -48,8 +48,46 @@ pub const DEFAULT_GRACE_MS: u32 = 3000;
 pub const MIN_GRACE_MS: u32 = 3000;
 pub const MAX_GRACE_MS: u32 = 30_000;
 /// A second backup waits this much longer than the first (by id), a third
-/// twice as long, so the first has taken control before the next would.
-pub const STAGGER: Duration = Duration::from_secs(2);
+/// twice as long, so the first has taken control before the next would:
+/// counted from when nothing else held it back (`Facts::clear_for`), three
+/// beacons' worth, so a beacon or two lost on the way to the first doesn't
+/// let the second go before it.
+pub const STAGGER: Duration = Duration::from_secs(3);
+/// A gap this long between a backup's own passes is it stalling (a freeze):
+/// `Stalls`.
+pub const STALL_GAP: Duration = Duration::from_secs(1);
+
+/// A backup's own stalls: what the primary sent while it stalled may not have
+/// been read yet when it goes on, so the stall is taken off the primary's
+/// silence, at most once until the primary is heard again (stalls that come
+/// back again and again can't hold off a real death for ever). What this
+/// computer beacons of the primary is never changed by it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stalls {
+    owed: Duration,
+    credited: bool,
+}
+
+impl Stalls {
+    /// A pass `gap` after the last; `heard_again`: the primary was heard
+    /// since the last pass. True when this pass's stall was taken off.
+    pub fn pass(&mut self, gap: Duration, heard_again: bool) -> bool {
+        if heard_again {
+            *self = Stalls::default();
+        }
+        if gap >= STALL_GAP && !self.credited {
+            self.owed = gap;
+            self.credited = true;
+            return true;
+        }
+        false
+    }
+
+    /// The primary's silence with the stall taken off.
+    pub fn quiet(&self, quiet: Duration) -> Duration {
+        quiet.saturating_sub(self.owed)
+    }
+}
 
 /// The show's setting: whether a backup takes control by itself, and after
 /// how long a silence. Unwritten at its default (off, `DEFAULT_GRACE_MS`).
@@ -127,6 +165,10 @@ pub struct Facts {
     /// It holds the show the primary sent (the setting is the primary's).
     pub show_from_primary: bool,
     pub others: Vec<Other>,
+    /// How long nothing but its turn has held this backup back (`Behind`
+    /// counted by the caller from its first `Behind` or `Take`); None: it
+    /// has just come clear.
+    pub clear_for: Option<Duration>,
     /// Some computer the show gives a display or sound to (other than the
     /// primary and this one) hasn't been heard in this run: where broadcasts
     /// don't reach this backup it would otherwise think it alone with the
@@ -161,6 +203,10 @@ pub enum Verdict {
     /// This computer runs an older NewQ, which can't say whether it hears
     /// the primary.
     Older(NodeId),
+    /// This computer, heard before, went quiet with the primary and last
+    /// said it heard it: this backup may be cut off together with the
+    /// computers it still hears.
+    LostHearer(NodeId),
     /// This computer, which it hears, runs the show with a term at or above
     /// this one's: another backup took control.
     NewerPrimary(NodeId),
@@ -193,11 +239,11 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
         .iter()
         .filter(|o| o.heard.is_some_and(|h| h <= grace))
         .collect();
-    if let Some(o) = heard.iter().find(|o| o.primary && o.term >= f.term) {
-        return Verdict::NewerPrimary(o.id);
-    }
     if quiet <= grace {
         return Verdict::Heard;
+    }
+    if let Some(o) = heard.iter().find(|o| o.primary && o.term >= f.term) {
+        return Verdict::NewerPrimary(o.id);
     }
     // Computers it knew of in this run, none heard now: it is cut off.
     if heard.is_empty() && (f.known_unheard || f.others.iter().any(|o| o.heard.is_some())) {
@@ -212,10 +258,20 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
             Says::Ago(_) => {}
         }
     }
+    // A computer heard before that went quiet with the primary (not long
+    // before it) and last said it heard it: this backup may be cut off
+    // together with the computers it still hears. The safe side: held.
+    if let Some(o) = f.others.iter().find(|o| {
+        o.heard.is_some_and(|h| h > grace && h <= quiet + grace)
+            && matches!(o.says, Says::Ago(d) if d <= grace)
+    }) {
+        return Verdict::LostHearer(o.id);
+    }
     let ahead = heard.iter().filter(|o| o.backup && o.id < f.me).count() as u32;
-    let need = grace + STAGGER * ahead;
-    if quiet <= need {
-        return Verdict::Behind(need - quiet);
+    let need = STAGGER * ahead;
+    let clear = f.clear_for.unwrap_or_default();
+    if clear < need {
+        return Verdict::Behind(need - clear);
     }
     Verdict::Take
 }
@@ -267,6 +323,10 @@ impl Verdict {
                 format!("{other} runs an older NewQ, which can't say whether it hears {primary}")
             }
             Verdict::NewerPrimary(_) => format!("{other} has taken control"),
+            Verdict::LostHearer(_) => format!(
+                "{other} went quiet too and last said it heard {primary}, so this computer may be \
+                 the one cut off (press Take control if {primary} has stopped)"
+            ),
             _ => return None,
         })
     }
@@ -290,7 +350,10 @@ impl Verdict {
     /// The computer it is about, if any.
     pub fn about(&self) -> Option<NodeId> {
         match self {
-            Verdict::OthersHear(id) | Verdict::Older(id) | Verdict::NewerPrimary(id) => Some(*id),
+            Verdict::OthersHear(id)
+            | Verdict::Older(id)
+            | Verdict::NewerPrimary(id)
+            | Verdict::LostHearer(id) => Some(*id),
             _ => None,
         }
     }
@@ -418,11 +481,15 @@ mod tests {
             backup: true,
             ..display(2, 0.3, 3.2)
         }];
-        // NodeId(2) is ahead of NodeId(5).
-        assert_eq!(
-            judge(&on(), &f),
-            Verdict::Behind(Duration::from_millis(1500))
-        );
+        // NodeId(2) is ahead of NodeId(5): its turn is `STAGGER` after
+        // nothing else holds it back, however long the primary is quiet.
+        assert_eq!(judge(&on(), &f), Verdict::Behind(STAGGER));
+        f.primary_quiet = Some(Duration::from_secs(30));
+        f.clear_for = Some(Duration::from_secs(1));
+        assert_eq!(judge(&on(), &f), Verdict::Behind(2 * S));
+        f.clear_for = Some(STAGGER);
+        assert_eq!(judge(&on(), &f), Verdict::Take);
+        f.clear_for = None;
         // It took control (its beacon says it runs the show, a term up): this
         // one holds, however long the old primary is quiet.
         f.others[0].primary = true;
@@ -430,15 +497,54 @@ mod tests {
         f.term = 1;
         f.primary_quiet = Some(Duration::from_secs(60));
         assert_eq!(judge(&on(), &f), Verdict::NewerPrimary(NodeId(2)));
+        // While the primary itself is heard, it is that.
+        f.primary_quiet = Some(Duration::from_secs(1));
+        assert_eq!(judge(&on(), &f), Verdict::Heard);
         f.others[0].primary = false;
-        f.primary_quiet = Some(Duration::from_secs_f64(5.1));
-        f.others[0].says = Says::Ago(Duration::from_secs_f64(4.8));
-        assert_eq!(judge(&on(), &f), Verdict::Take);
         // The one ahead takes at once.
         f.me = NodeId(1);
         f.primary_quiet = Some(Duration::from_secs_f64(3.5));
         f.others[0].says = Says::Ago(Duration::from_secs_f64(3.2));
         assert_eq!(judge(&on(), &f), Verdict::Take);
+    }
+
+    #[test]
+    fn a_computer_gone_quiet_with_the_primary_that_heard_it_holds_back() {
+        // The second backup is heard and doesn't hear the primary; the
+        // display went quiet with the primary, its last word "I hear it".
+        let mut f = ready(10.0);
+        f.others = vec![display(2, 0.3, 9.0), display(3, 10.2, 0.1)];
+        assert_eq!(judge(&on(), &f), Verdict::LostHearer(NodeId(3)));
+        // Gone long before the primary went quiet: not part of this.
+        f.others[1].heard = Some(Duration::from_secs(600));
+        assert_eq!(judge(&on(), &f), Verdict::Take);
+        // Its last word said it didn't hear the primary either.
+        f.others[1] = display(3, 10.2, 9.0);
+        assert_eq!(judge(&on(), &f), Verdict::Take);
+    }
+
+    #[test]
+    fn a_stall_is_taken_off_the_silence_once_until_the_primary_is_heard() {
+        let mut st = Stalls::default();
+        assert!(!st.pass(Duration::from_millis(100), false));
+        assert_eq!(st.quiet(4 * S), 4 * S);
+        // A 5 s freeze: the silence counts from its end.
+        assert!(st.pass(5 * S, false));
+        assert_eq!(st.quiet(5 * S), Duration::ZERO);
+        // Stall after stall (1.5 s each): only the first is taken off, so a
+        // real death is still taken.
+        let mut st = Stalls::default();
+        let gap = Duration::from_millis(1500);
+        let mut quiet = Duration::ZERO;
+        for _ in 0..8 {
+            quiet += gap;
+            st.pass(gap, false);
+        }
+        assert_eq!(st.quiet(quiet), quiet - gap);
+        assert!(st.quiet(quiet) > Takeover::default().grace());
+        // Heard again: the next stall is taken off again.
+        st.pass(Duration::from_millis(100), true);
+        assert!(st.pass(gap, false));
     }
 
     #[test]

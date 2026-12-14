@@ -225,10 +225,6 @@ pub struct Following {
 
 /// The primary is said to have gone quiet after this long without a word.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
-/// A gap this long between the hub's own passes is this computer stalling
-/// (a freeze): its count of the primary's silence starts again from then, for
-/// what the primary sent meanwhile may not have been read yet.
-const STALL_GAP: Duration = Duration::from_secs(1);
 /// How long a NewQ that quits waits for its `Msg::Leaving` to go out.
 const LEAVING_WAIT: Duration = Duration::from_millis(500);
 
@@ -692,8 +688,14 @@ struct State {
     /// What would hold a takeover back however the primary went
     /// (`failover::would_hold`), for the banner while it is heard.
     standing: Option<super::failover::Verdict>,
-    /// When the hub last made its pass (`STALL_GAP`).
+    /// When the hub's last pass ended (`failover::STALL_GAP`), and the
+    /// primary's last word as it stood then.
     last_pass: Option<Instant>,
+    pass_heard: Option<Instant>,
+    /// This backup's own stalls, taken off the primary's silence.
+    stalls: super::failover::Stalls,
+    /// Since when nothing but its turn holds a takeover back (`Facts::clear_for`).
+    clear_since: Option<Instant>,
     /// How and when this computer took control.
     took: Option<proto::Took>,
     stepped_down: Option<SteppedDown>,
@@ -738,6 +740,9 @@ impl State {
             verdict: None,
             standing: None,
             last_pass: None,
+            pass_heard: None,
+            stalls: Default::default(),
+            clear_since: None,
             took: None,
             stepped_down: None,
         }
@@ -1306,11 +1311,6 @@ impl State {
             }
             return;
         }
-        // A primary that said it was leaving and opens a new session is back.
-        if self.primary_left.is_some_and(|(p, _)| p == h.id) {
-            log::info!("show network: {} is back after leaving", h.name);
-            self.primary_left = None;
-        }
         let Some(conn) = self.conns.get_mut(&c) else {
             return;
         };
@@ -1452,6 +1452,13 @@ impl State {
                         if let Some(conn) = self.conns.get_mut(&c) {
                             conn.obeying = true;
                             conn.last_status = None;
+                        }
+                        // A primary that said it was leaving is back once a
+                        // new session with it is heeded (judged, the proof
+                        // checked): not by a hello alone.
+                        if self.primary_left.is_some_and(|(p, _)| p == claim.from) {
+                            log::info!("show network: {} is back after leaving", claim.from_name);
+                            self.primary_left = None;
                         }
                         self.leave_other_primaries(c);
                         self.hold_only(c);
@@ -2002,6 +2009,8 @@ impl State {
         }
         self.look_at_disk(now);
         if self.net.is_none() {
+            // Off: no stall is counted across it.
+            self.last_pass = None;
             return;
         }
         self.say_worse_paths();
@@ -2094,6 +2103,11 @@ impl State {
         self.failover(now);
         // Its beacon says afresh when it last heard the primary.
         self.refresh_beacon();
+        // A stall is a gap between passes, not this pass's own work (the
+        // disk looked at, the sessions gone through).
+        if self.last_pass.is_some() {
+            self.last_pass = Some(Instant::now());
+        }
         // Computers of other networks, or waiting, long gone are forgotten.
         let mine = self.me.network;
         self.peers.retain(|_, p| {
@@ -2541,25 +2555,34 @@ impl State {
         }
     }
 
-    /// This computer stalled (the hub's passes `STALL_GAP` or more apart):
-    /// the primary's silence is counted again from now, as what it sent in
-    /// the meantime may not have been read yet. Pure but for `self`.
+    /// A backup that stalled (the hub's passes `failover::STALL_GAP` or more
+    /// apart, its own work in a pass not counted): the stall is taken off the
+    /// primary's silence, once until the primary is heard again
+    /// (`failover::Stalls`). `primary_last`, which its beacon says, is left
+    /// as it is.
     fn mind_stall(&mut self, now: Instant) {
+        let watching = self.me.on && self.me.adopted() && self.me.role == Role::Backup;
+        if !watching {
+            self.last_pass = None;
+            self.pass_heard = None;
+            self.stalls = Default::default();
+            return;
+        }
         let gap = self
             .last_pass
             .map(|t| now.saturating_duration_since(t))
             .unwrap_or_default();
+        let heard = self.primary_last.map(|(_, t)| t);
+        let heard_again = heard != self.pass_heard;
+        self.pass_heard = heard;
+        // Made the pass's end by `tick` (its own work isn't a stall).
         self.last_pass = Some(now);
-        if gap >= STALL_GAP
-            && let Some((id, last)) = self.primary_last
-            && last < now
-        {
+        if self.stalls.pass(gap, heard_again) {
             log::info!(
-                "show network: this computer stalled for {:.1} s: the primary's silence is \
-                 counted from now",
+                "show network: this computer stalled for {:.1} s: that time isn't counted as \
+                 the primary's silence",
                 gap.as_secs_f64()
             );
-            self.primary_last = Some((id, now));
         }
     }
 
@@ -2610,7 +2633,8 @@ impl State {
             primary_quiet: self
                 .primary_last
                 .filter(|(p, _)| *p == id)
-                .map(|(_, t)| now.saturating_duration_since(t)),
+                .map(|(_, t)| self.stalls.quiet(now.saturating_duration_since(t))),
+            clear_for: self.clear_since.map(|t| now.saturating_duration_since(t)),
             primary_left: self.primary_left.is_some_and(|(p, _)| p == id),
             clock_locked: self.clock.now().is_some_and(|n| n.locked),
             show_from_primary: self.sync.show_from_primary,
@@ -2627,10 +2651,17 @@ impl State {
         if !(self.me.on && self.me.adopted() && self.me.role == Role::Backup) {
             self.verdict = None;
             self.standing = None;
+            self.clear_since = None;
             return;
         }
         let facts = self.failover_facts(now);
         let verdict = judge(&self.sync.takeover, &facts);
+        // Its turn among backups counts from when nothing else held it.
+        if matches!(verdict, Verdict::Behind(_) | Verdict::Take) {
+            self.clear_since.get_or_insert(now);
+        } else {
+            self.clear_since = None;
+        }
         self.standing = super::failover::would_hold(&self.sync.takeover, &facts);
         let quiet = facts.primary_quiet.unwrap_or_default();
         // Said in the log when it changes (not each tick of a wait).

@@ -356,10 +356,11 @@ fn takeover(ui: &mut Ui, show: &mut Show) {
 /// What the setting does, in a few sentences (the page's hint).
 pub const TAKEOVER_WORDS: &str = "On, a backup that hasn't heard the primary for this long \
      takes control by itself; what is playing carries on. It holds back while a display \
-     computer still hears the primary, while it hears no computer at all, and when the primary \
-     was closed on purpose. With only two computers (no display computers), a backup whose own \
-     cable is pulled can't tell that from a dead primary: it takes control, and keeps it when \
-     they meet again.";
+     computer still hears the primary, while it hears no computer at all, when the primary was \
+     closed on purpose, and when a computer that heard the primary went quiet with it (so if the \
+     primary and a display computer stop together, the backup waits for Take control). With only \
+     two computers (no display computers), a backup whose own cable is pulled can't tell that \
+     from a dead primary: it takes control, and keeps it when they meet again.";
 
 /// A time of day as this computer says it ("21:04:13"), from milliseconds
 /// since 1970.

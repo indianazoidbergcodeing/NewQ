@@ -2784,8 +2784,12 @@ never copy media by hand, and nothing waits for it.
   a display computer it hears last said it still hears the primary (only the
   backup's own link to the primary is cut), while it hears no other computer at
   all (its own cable is likely out), before it has heard the primary since
-  start-up, when another backup has already taken control, and when the
-  primary was closed or left the show network on purpose. **With only two
+  start-up, when another backup has already taken control, when the primary
+  was closed or left the show network on purpose, and when a computer that
+  heard the primary went quiet together with it (the backup may be the one cut
+  off, with the computers it still hears): so if the primary and a display
+  computer stop together, the backup holds and *Take control* is pressed by
+  hand. **With only two
   computers** (a primary and a backup, no display computers) a pulled backup
   cable can't be told from a dead primary: the backup takes control, and when
   the two meet again the backup's control stands. The backup's banner says
