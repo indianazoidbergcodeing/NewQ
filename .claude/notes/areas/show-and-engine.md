@@ -595,3 +595,17 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   tested; other run-outs only by the code path). `cards.rs` (a file arriving) and a timeline's jump
   (`timeline_carry`) start the decoders again with the instance's leaves (`leaves_of`). Paste properties: markers with Time, the envelope with Levels, both only
   onto the same kind (`SAME_KIND_ONLY` in `bulk_edit` too); a template drops both (`strip_own`).
+
+## Flags and played marks (Dec 2026)
+
+  `Cue::flagged` (unwritten when false; `set_template` clears it, `apply_template` keeps the cue's
+  own), `show::FLAGGED_WORD` (Find matches it as it matches a colour's name), `Show::next_flagged`
+  (in one list, going round), `Show::clear_flags`. Played marks are the engine's, never the
+  show's: `Engine::played` (a `HashSet<CueId>`) is filled in `start_with` after the refusals
+  (every way of starting a cue: GO, a group's child, a timeline clip, remote, network), read by
+  `has_played`/`played_count`, emptied by `clear_played` (gated: `play::Command::ClearPlayed`, so
+  on a show network it is the primary's and every computer does it) and `show_opened`, pruned by
+  `sync_lists`, and put aside in `ListState` so Test Mode's cues leave none. A follower marks from
+  its own starts (the same commands); one that joins late lacks the marks from before it joined.
+  Tests: `engine/played_tests.rs`, `show.rs` (`a_flag_is_kept_…`, `find_takes_flagged_…`),
+  `show/props_tests.rs`.

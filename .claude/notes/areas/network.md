@@ -616,3 +616,7 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   (engines on a test-owned shared clock with manual cards: a follower's command 50 ms late across a
   pass end, one devamped wrongly by itself and put right, one joining late, waited for with the
   shared clock held).
+
+- Played marks (Dec 2026): `play::Command::ClearPlayed` (an older NewQ reads `Unknown`) is
+  `Engine::clear_played` through the gate; the marks themselves are not in the heartbeat (they grow
+  with the show): each computer marks from the commands it does (`show-and-engine.md`).

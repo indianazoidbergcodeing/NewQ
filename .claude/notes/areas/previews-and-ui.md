@@ -497,3 +497,23 @@ mixer's load, `media-and-streams.md`'s area).
   `wave_edit::take_undo` read in `ui::draw` (a press ends the burst before; a drag holds it). A drag
   is taken at its press origin. Tests: `ui/wave_edit_tests.rs` (both interfaces, by mouse, one undo
   step each; `WaveformCache::put` gives the test a waveform).
+
+## Played marks and flagged cues (Dec 2026)
+
+  Cue list (`cue_list`, both interfaces share it): a cue with `Engine::has_played` has its number
+  in `theme::TEXT_WEAK` and `played_tick` (painted, `PLAYED_TICK_W` taken from the number's room)
+  at the end of the # column; `Cue::flagged` draws `flag_mark` (a painted pole and pennant in
+  `theme::WARNING`, no font glyph) at the end of the Name column (`FLAG_W` taken from the name's
+  room). No column was added. `cue_marks` (cfg(test)) notes (id, played, flagged) per drawn row.
+  Find: `flagged_filter`; a *Flagged* button (noted `find_flagged`) beside Find while any cue is
+  flagged fills the box with `show::FLAGGED_WORD`. Actions: `SetFlagged`, `ToggleFlagged` (the
+  selection takes the first's opposite), `ClearFlags` (all three in `edits_the_show`: refused in
+  Show mode, one undo step each since an action ends the burst), `NextFlagged` (`Show::next_flagged`
+  in the active list, going round; unfolds a folded group; works in Show mode) and `ClearPlayed`
+  (`Engine::clear_played`; works in Show mode, no undo step). Keys: Ctrl+Shift+F (taken before
+  Ctrl+F, done only when not typing and no paste dialog), Ctrl+G. Menus: the right-click menu's
+  *Flag*/*Unflag* (after the Show-mode cut; noted `menu_flag`), the Cue menu's `FLAG_ITEM`,
+  `NEXT_FLAGGED_ITEM`, `CLEAR_FLAGS_ITEM`, `CLEAR_PLAYED_ITEM` (`settings::MenuItem`s). The
+  inspector's Basics: *Flagged* (not on a template; noted `inspector_flagged`). OSC: QLab's
+  `/cue/x/flagged` becomes `remote::Command::Flag` -> `run_remote` -> `SetFlagged`. Tests:
+  `ui/flags_tests.rs` (whole window by mouse and keys, both interfaces, undo).
