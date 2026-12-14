@@ -803,3 +803,28 @@ restart and `adapters::look_every`.
   Not done: a track matte's own effects; a mask per display or sub display; keyframes for the
   mask (it follows the picture's own; a mask's numbers would need `Motion`-style tracks and the
   timeline lanes, `timeline.md`: not straightforward, so left); measured only on lavapipe.
+
+## Wipes (`show/wipes.rs`, `layer_mix.rs`; Dec 2026)
+
+  A wipe is one more term of `cover` in `MIX_SHADER` (the masks' *over*/*read* pipelines, no new
+  pipeline or pass): `LayerMix::wipe` (`show::WipeAt`: shape, resolved direction, soft edge,
+  progress 0..1), `MixUniform::wipe`/`wdir` (two vec4 after `mb`, before the mesh: shape code 1
+  line, 2 iris, 3 clock; progress; soft; the canvas's width/height; a line's steps across/down
+  (-1/0/1), 1 for an iris closing or a clock anticlockwise). **In the display's canvas frame**
+  (`in.canvas`, 0..1 across the display, under the mesh warp and corner pin like the track matte),
+  not the picture's: a picture smaller than its display is wiped where it is. `wipe_place` gives
+  where a point is along the travel (line: the steps' share; iris: distance from the middle in
+  square measure over the corner's, so round on any display; clock: the angle from twelve
+  o'clock, clockwise as seen, y down) and one display pixel in that measure, from
+  `fwidth(in.canvas)` taken at the top of `fs` with `least` (uniform control flow; analytic, so
+  the clock's seam has no fwidth spike); `wipe_cover` = `1 - smoothstep(e - f, e, d)` with
+  `f = max(soft, pixel)`, `e = progress·(1+f)`: exactly 0 at 0 and exactly 1 at 1 (byte-identical
+  to the plain draw: test). `is_plain` is false only while a wipe is under way (the engine drops
+  it at 1), so the layer is plain again after; `MixShot` carries the `WipeAt`, so a still being
+  wiped is a new picture each frame; `show_mixes` counts a cue whose transition is a wipe (warmed
+  ahead); `Mixed::of` gives no wipe to a card (`carded`); previews with a wiping layer take the
+  paced route as any mixed layer (`OutputPreview::mixes`). `wipe_reference` is the CPU's sum.
+  Tests (`layer_mix_tests.rs`, lavapipe): every shape × way × hard/soft × five points along,
+  every pixel within 2.5/255 of the reference at 8 and 16 bits; nothing at 0 and the plain
+  picture at 1, byte for byte; what each wipe means (halves, corners, a round iris on 16:9, a
+  soft ramp); plain again without one. The naga HLSL/MSL test covers the new WGSL.

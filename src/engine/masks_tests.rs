@@ -465,6 +465,7 @@ fn plain_layer(instance: u64, cue: u64, mix: &CueMix) -> LayerRef<'_> {
         matte_cycle: false,
         matte: None,
         is_matte: false,
+        wipe: None,
     }
 }
 

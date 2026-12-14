@@ -256,6 +256,7 @@ fn a_displays_blend_modes_and_masks_are_on_its_screen() {
             ..Default::default()
         }),
         picture: None,
+        wipe: None,
     };
     feed.layers.push(top);
     let size = (128, 72);

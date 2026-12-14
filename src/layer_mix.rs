@@ -28,7 +28,7 @@
 //! white under a blended layer is clipped to white where they meet).
 
 use crate::gpu::{DrawLayer, LayerTexture, Slot, fit_rect, layer_placement};
-use crate::show::{BlendMode, Fit, LayerTransform, MaskShape};
+use crate::show::{BlendMode, Fit, LayerTransform, MaskShape, WipeAt};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -41,6 +41,9 @@ pub struct LayerMix {
     /// The shape mask (one this NewQ draws).
     pub shape: Option<MaskShape>,
     pub picture: Option<MaskSource>,
+    /// The wipe it is entering by, while it is under way (`show::wipes`):
+    /// it shows only where the wipe has reached, across the display.
+    pub wipe: Option<WipeAt>,
 }
 
 /// A layer with Normal and no mask: what every layer was before.
@@ -48,6 +51,7 @@ pub static PLAIN: LayerMix = LayerMix {
     blend: BlendMode::Normal,
     shape: None,
     picture: None,
+    wipe: None,
 };
 
 /// A mask picture as drawn: where its texture is, and what of it masks.
@@ -80,9 +84,12 @@ pub enum MaskTexture {
 }
 
 impl LayerMix {
-    /// Drawn exactly as before: Normal and no mask.
+    /// Drawn exactly as before: Normal, no mask and no wipe under way.
     pub fn is_plain(&self) -> bool {
-        self.blend.code() == 0 && self.shape.is_none() && self.picture.is_none()
+        self.blend.code() == 0
+            && self.shape.is_none()
+            && self.picture.is_none()
+            && self.wipe.is_none()
     }
 
     /// Its blend mode reads what is under it (every mode but Normal).
@@ -122,6 +129,7 @@ impl LayerMix {
                 };
                 (from, p.alpha, p.invert)
             }),
+            wipe: self.wipe,
         }
     }
 }
@@ -134,6 +142,7 @@ pub struct MixShot {
     blend: u32,
     shape: Option<(u32, [f32; 5], bool)>,
     picture: Option<PictureShot>,
+    wipe: Option<WipeAt>,
 }
 
 /// The blend mode and masks in a layer's uniform (`gpu::LayerUniform::mix`;
@@ -161,6 +170,13 @@ pub struct MixUniform {
     pub mr: [f32; 4],
     pub mg: [f32; 4],
     pub mb: [f32; 4],
+    /// A wipe under way (`show::wipes`): (shape (0 none, 1 a straight edge,
+    /// 2 an iris, 3 a clock), how far it has gone (0..1), its soft edge (a
+    /// share of its travel), the canvas's width over its height), and (a
+    /// straight edge's steps across and down, 1 for an iris closing or a
+    /// clock going anticlockwise, 0).
+    pub wipe: [f32; 4],
+    pub wdir: [f32; 4],
 }
 
 impl MixUniform {
@@ -170,6 +186,9 @@ impl MixUniform {
             mix: [mix.blend.code(), 0, 0, 0],
             ..Default::default()
         };
+        if let Some(w) = &mix.wipe {
+            [u.wipe, u.wdir] = wipe_rows(w, canvas);
+        }
         if let Some(s) = mix.shape.as_ref().filter(|s| s.draws()) {
             let [x, y, w, h, feather] = s.safe();
             u.mix[1] = s.kind.code();
@@ -260,12 +279,27 @@ fn canvas_to_picture(
         .then_some((rows[0], rows[1], place.uvr))
 }
 
-/// Whether any cue of `show` is blended or masked (its pipelines are then
-/// warmed ahead of its first frame, `MixKit::warm`).
+/// A wipe's two rows of the uniform (`MixUniform::wipe`, `wdir`) on a
+/// canvas of `canvas` pixels.
+fn wipe_rows(w: &WipeAt, canvas: (u32, u32)) -> [[f32; 4]; 2] {
+    let aspect = canvas.0.max(1) as f32 / canvas.1.max(1) as f32;
+    let (dx, dy) = w.direction.steps();
+    let back = if w.direction.reversed() { 1.0 } else { 0.0 };
+    [
+        [w.shape.code() as f32, w.progress, w.soft, aspect],
+        [f32::from(dx), f32::from(dy), back, 0.0],
+    ]
+}
+
+/// Whether any cue of `show` is blended, masked or enters by a wipe (its
+/// pipelines are then warmed ahead of its first frame, `MixKit::warm`).
 pub fn show_mixes(show: &crate::show::Show) -> bool {
     show.cues.iter().any(|c| {
         c.kind.media().is_some_and(|m| {
-            m.blend.code() != 0 || m.mask.shape.is_some() || m.mask.picture.is_some()
+            m.blend.code() != 0
+                || m.mask.shape.is_some()
+                || m.mask.picture.is_some()
+                || m.transition.wipe_shape().is_some()
         })
     })
 }
@@ -333,9 +367,52 @@ fn shape_cover(uv: vec2<f32>, least: f32) -> f32 {
     return select(a, 1.0 - a, p.mflags.y >= 0.5);
 }
 
+// Where on a wipe's travel (0 where it starts, 1 where it ends) the canvas
+// point `c` is, and one of the display's pixels there in the same measure
+// (`cpx`: the canvas's share one pixel spans, across and down).
+fn wipe_place(c: vec2<f32>, cpx: vec2<f32>) -> vec2<f32> {
+    let shape = u32(p.wipe.x + 0.5);
+    let asp = max(p.wipe.w, 0.0001);
+    let back = p.wdir.z >= 0.5;
+    if (shape == 1u) {
+        let k = abs(p.wdir.xy);
+        let n = max(k.x + k.y, 1.0);
+        let x = select(c.x, 1.0 - c.x, p.wdir.x < 0.0);
+        let y = select(c.y, 1.0 - c.y, p.wdir.y < 0.0);
+        return vec2<f32>((x * k.x + y * k.y) / n, (cpx.x * k.x + cpx.y * k.y) / n);
+    }
+    // In square measure: the canvas's height is 1.
+    let q = (c - vec2<f32>(0.5)) * vec2<f32>(asp, 1.0);
+    let px = length(cpx * vec2<f32>(asp, 1.0));
+    if (shape == 2u) {
+        let r = length(vec2<f32>(asp, 1.0) * 0.5);
+        let d = length(q) / r;
+        return vec2<f32>(select(d, 1.0 - d, back), px / r);
+    }
+    // From twelve o'clock, clockwise on the display (y is down).
+    var a = fract(atan2(q.x, -q.y) / 6.2831853 + 1.0);
+    if (back) {
+        a = 1.0 - a;
+    }
+    return vec2<f32>(a, min(px / (6.2831853 * max(length(q), 0.0001)), 1.0));
+}
+
+// How much of the layer a wipe that has gone `p.wipe.y` of its way lets
+// through at canvas point `c`: none at 0, all at 1, the soft edge (at least a
+// pixel) travelling from before the start to past the end.
+fn wipe_cover(c: vec2<f32>, cpx: vec2<f32>) -> f32 {
+    let d = wipe_place(c, cpx);
+    let f = max(p.wipe.z, d.y);
+    let e = p.wipe.y * (1.0 + f);
+    return 1.0 - smoothstep(e - f, e, d.x);
+}
+
 // How much of the layer its masks let through here.
-fn cover(in: VOut, least: f32) -> f32 {
+fn cover(in: VOut, least: f32, cpx: vec2<f32>) -> f32 {
     var m = 1.0;
+    if (p.wipe.x > 0.5) {
+        m = wipe_cover(in.canvas, cpx);
+    }
     if (p.mix.y != 0u) {
         m = shape_cover(in.uv, least);
     }
@@ -380,8 +457,9 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     // How many of the picture's pixels one of the display's spans (taken
     // first, where every fragment of the quad still runs).
     let least = max(max(fwidth(in.uv.x) / p.fx1.z, fwidth(in.uv.y) / p.fx1.w), 0.001);
+    let cpx = max(fwidth(in.canvas), vec2<f32>(0.000001));
     let o = shade(in);
-    let a = o.a * cover(in, least);
+    let a = o.a * cover(in, least, cpx);
     if (p.mix.x == 0u) {
         return vec4<f32>(o.rgb * a, a);
     }
@@ -502,6 +580,47 @@ pub fn shape_reference(shape: &MaskShape, size: (u32, u32), uv: [f32; 2]) -> f32
     let t = ((d + 0.5 * f) / f).clamp(0.0, 1.0);
     let a = t * t * (3.0 - 2.0 * t);
     if shape.invert { 1.0 - a } else { a }
+}
+
+/// How much of a layer a wipe lets through at canvas point `c` (0..1) of a
+/// `canvas`-pixel display, in the CPU's sums (the shader's `wipe_cover`).
+#[cfg(test)]
+pub fn wipe_reference(w: &WipeAt, canvas: (u32, u32), c: [f32; 2]) -> f32 {
+    let [row, dir] = wipe_rows(w, canvas);
+    let cpx = [1.0 / canvas.0.max(1) as f32, 1.0 / canvas.1.max(1) as f32];
+    let asp = row[3].max(0.0001);
+    let back = dir[2] >= 0.5;
+    let len = |x: f32, y: f32| (x * x + y * y).sqrt();
+    let (d, px) = match row[0] as u32 {
+        1 => {
+            let k = [dir[0].abs(), dir[1].abs()];
+            let n = (k[0] + k[1]).max(1.0);
+            let x = if dir[0] < 0.0 { 1.0 - c[0] } else { c[0] };
+            let y = if dir[1] < 0.0 { 1.0 - c[1] } else { c[1] };
+            (
+                (x * k[0] + y * k[1]) / n,
+                (cpx[0] * k[0] + cpx[1] * k[1]) / n,
+            )
+        }
+        shape => {
+            let q = [(c[0] - 0.5) * asp, c[1] - 0.5];
+            let px = len(cpx[0] * asp, cpx[1]);
+            if shape == 2 {
+                let r = len(asp * 0.5, 0.5);
+                let d = len(q[0], q[1]) / r;
+                (if back { 1.0 - d } else { d }, px / r)
+            } else {
+                let tau = std::f32::consts::TAU;
+                let a = (q[0].atan2(-q[1]) / tau + 1.0).fract();
+                let a = if back { 1.0 - a } else { a };
+                (a, (px / (tau * len(q[0], q[1]).max(0.0001))).min(1.0))
+            }
+        }
+    };
+    let f = row[2].max(px);
+    let e = row[1] * (1.0 + f);
+    let t = ((d - (e - f)) / f).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 /// Which pipeline a layer is drawn with.

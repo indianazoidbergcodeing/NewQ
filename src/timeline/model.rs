@@ -82,6 +82,7 @@ pub fn on_go_text(show: &Show, id: CueId) -> String {
         CueKind::Fade(_) | CueKind::Stop(_) => label,
         k => match k.media() {
             Some(m) if m.transition == Transition::Crossfade => format!("crossfade to {label}"),
+            Some(m) if m.transition.wipe_shape().is_some() => format!("wipe to {label}"),
             Some(_) => format!("bring in {label}"),
             None => label,
         },

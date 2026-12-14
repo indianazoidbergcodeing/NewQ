@@ -147,6 +147,49 @@ impl ActiveCue {
         self.leave_sound(curve, clock);
     }
 
+    /// Something entering on the displays `on` wipes over it there, over
+    /// `time` (`show::wipes`): it stays fully up under the wipe, and goes
+    /// when the wipe is over, its sound fading meanwhile. Off all of its
+    /// displays at once, it stops then as a cue does; off some of them, it
+    /// leaves those alone.
+    pub(super) fn wiped_from(
+        &mut self,
+        on: &[OutputId],
+        time: f64,
+        curve: Curve,
+        clock: Option<(u64, f64)>,
+    ) {
+        let full = self.full();
+        let hit: Vec<OutputId> = full.iter().copied().filter(|o| on.contains(o)).collect();
+        if hit.is_empty() {
+            return;
+        }
+        if hit.len() == full.len() && !self.leaving() {
+            if self.hold {
+                self.unfreeze(false);
+            }
+            // Its level held where it is for the wipe's time (a ramp that
+            // doesn't move), its sound faded: it goes when both are done.
+            let v = self.opacity.value;
+            self.opacity.ramp_to(v, time, Curve::Linear);
+            self.volume.ramp_to(MIN_DB, time, curve);
+            self.opacity.follow(clock);
+            self.volume.follow(clock);
+            self.stopping = true;
+            return;
+        }
+        for s in &mut self.screens {
+            if hit.contains(&s.output) {
+                let mut exit = Param::new(1.0);
+                exit.ramp_to(1.0, time, Curve::Linear);
+                exit.follow(clock);
+                s.gone = !exit.ramping();
+                s.exit = exit.ramping().then_some(exit);
+            }
+        }
+        self.leave_sound(curve, clock);
+    }
+
     /// No longer fully on any display, only leaving some: its sound fades with
     /// the longest of those, and it goes when they are done.
     fn leave_sound(&mut self, curve: Curve, clock: Option<(u64, f64)>) {

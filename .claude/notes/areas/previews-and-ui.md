@@ -523,3 +523,12 @@ mixer's load, `media-and-streams.md`'s area).
   framed `Button::selected`, filled `theme::ACCENT_FILL` while on. Remote arm/flag: `ui::remote_edit`
   (`remote.md`). More tests in `flags_tests.rs`: an audition leaves no mark; Ctrl+Shift+F and
   Ctrl+G do nothing while typing in Find.
+
+## Wipes in the inspector and the right-click menu (Dec 2026)
+
+  The Time & loops tab's *Transition in* row and the cue list's right-click *Transition* radios
+  list `Transition::ALL`, which has Wipe, Iris and Clock wipe after the dips. For a wipe,
+  `ui.rs::wipe_rows` adds *Direction* (a combo of `WipeShape::directions`, shown through
+  `direction_for`; a newer NewQ's way is written over only when another is picked) and *Soft
+  edge* (`percent`, 0..50 %). The cue list's fade column shows `short_label` ("Wipe", "Iris",
+  "Clock") with the time. No icons for the transitions yet.

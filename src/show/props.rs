@@ -293,6 +293,7 @@ fn paste_group(
             };
             if visual(from_ty) && visual(to_ty) {
                 b.transition = a.transition;
+                b.wipe = a.wipe;
             }
             b.fade_in = a.fade_in;
             b.fade_out = a.fade_out;
@@ -872,6 +873,7 @@ pub(super) fn media_field_parts(m: &MediaCue) -> usize {
         slide_duration: _,
         crossfade: _,  // legacy, read once
         transition: _, // Time
+        wipe: _,
         fade_in: _,
         fade_out: _,
         curve: _,

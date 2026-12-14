@@ -6,6 +6,14 @@ release page, and a release is refused if it has none.
 
 ## Unreleased
 
+- **Wipes.** A picture cue can now come in by a **Wipe** (left, right, up, down or corner to
+  corner), an **Iris** (opening from the middle or closing to it) or a **Clock wipe**
+  (clockwise or anticlockwise), with a *Soft edge* to blur the edge. Choose one in the Time &
+  loops tab or by right-clicking the cue; the wipe takes the cue's transition time and follows
+  its fade curve. What it covers stays up underneath until the wipe ends, then stops, as with a
+  crossfade. Display computers draw the same wipe at the same time. A show with a wipe still opens
+  in NewQ 0.27.2 or later, where the cue fades in instead.
+
 ## 0.51.0
 
 - **Automatic takeover.** A backup can now take control by itself when the primary stops:

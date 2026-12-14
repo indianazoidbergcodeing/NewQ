@@ -1065,13 +1065,13 @@ pub fn moments(show: &crate::show::Show, clip: impl Fn(&Path) -> Option<Clip>) -
             Vec::new()
         };
         let replaces = video
-            && matches!(
-                m.transition,
-                crate::show::Transition::Cut
-                    | crate::show::Transition::Crossfade
-                    | crate::show::Transition::DipToBlack
-                    | crate::show::Transition::DipToWhite
-            );
+            && (m.transition.hands_over()
+                || matches!(
+                    m.transition,
+                    crate::show::Transition::Cut
+                        | crate::show::Transition::DipToBlack
+                        | crate::show::Transition::DipToWhite
+                ));
         let lasts = m.loop_media && m.loop_count == 0;
         let length = if lasts {
             None

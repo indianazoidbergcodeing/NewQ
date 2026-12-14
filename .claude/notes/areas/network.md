@@ -624,3 +624,13 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   the primary's show; a follower forgets its marks when it changes (`another_show`, in
   `app/play.rs::follow_show_identity`) and when it starts to follow (`NetMode::Follower`). Edits keep
   the identity. Test: `net/play_tests.rs::a_followers_played_marks_go_with_another_show_…`.
+
+## Wipes on every computer (Dec 2026)
+
+  Nothing new travels: a wipe is the cue's transition and `MediaCue::wipe`, in the show each
+  follower takes. Each computer steps the wipe's progress from its own start of the cue, as it
+  does a crossfade's level (no correction path, R21), so the computers draw it within a frame or
+  two of each other plus the command's way; what it covers goes on each one when its own wipe
+  ends. Test: `play_tests.rs`'s `a_wipe_is_drawn_alike_on_every_computer_…` (two followers on
+  the wired sim: never apart by 0.02 of the wipe, never a jump, never uncovered early, nothing
+  put right).

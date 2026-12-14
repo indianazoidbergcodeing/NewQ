@@ -802,3 +802,41 @@ fn sounds_share_a_track_by_where_they_really_play() {
     x.kind.media_mut().unwrap().audio_bus = Some(bus);
     assert!(same_track(&show, &x, &y));
 }
+
+/// A wipe (`show::wipes`) part way through: what it covers is up at its
+/// own level, going at the wipe's end, its sound fading; the new one at its
+/// own level, its sound coming up. After it, only the new one.
+#[test]
+fn a_wipe_leaves_what_it_covers_up_till_its_end() {
+    let mut t = T::new(false);
+    let a = t.video(0.0, 20.0);
+    let b = t.video(5.0, 20.0);
+    for transition in [Transition::Wipe, Transition::Iris, Transition::ClockWipe] {
+        t.m(b).transition = transition;
+        t.m(b).fade_in = 2.0;
+        let ch = t.chase(6.0);
+        let x = alive(&ch, a).expect("still up under the wipe");
+        let (now, to, left, _) = x.opacity.unwrap();
+        assert!(
+            (now - 1.0).abs() < 1e-6 && to == 1.0 && near(left, 1.0),
+            "{transition:?}"
+        );
+        assert!(near(x.stop_after.unwrap(), 1.0));
+        let (_, to, left, _) = x.volume_db.unwrap();
+        assert!(to <= MIN_DB && near(left, 1.0), "its sound fades");
+        assert!(
+            alive(&ch, b).unwrap().opacity.is_none(),
+            "{transition:?}: the new one at its own level"
+        );
+        assert!(
+            alive(&ch, b).unwrap().volume_db.is_some(),
+            "its sound comes up"
+        );
+        let ch = t.chase(7.5);
+        assert!(passed(&ch, a), "{transition:?}: gone at the end");
+        assert!(alive(&ch, b).unwrap().opacity.is_none());
+    }
+    // One of no time is a cut.
+    t.m(b).fade_in = 0.0;
+    assert!(passed(&t.chase(5.0), a));
+}

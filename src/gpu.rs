@@ -593,6 +593,10 @@ struct Params {
     mr: vec4<f32>,
     mg: vec4<f32>,
     mb: vec4<f32>,
+    // A wipe under way: (shape, how far, soft edge, canvas width / height)
+    // and (a straight edge's steps, the second way of an iris or clock, 0).
+    wipe: vec4<f32>,
+    wdir: vec4<f32>,
     // The mesh, last (only what is used is written).
     mx: array<vec4<f32>, 9>,
     my: array<vec4<f32>, 9>,

@@ -206,7 +206,7 @@ pub(crate) mod tests {
         c["color"] = json!("Teal");
         c["new_cue_field"] = json!(7);
         let m = &mut c["kind"]["Video"];
-        m["transition"] = json!({"Wipe": {"angle": 30.0}});
+        m["transition"] = json!({"Morph": {"angle": 30.0}});
         m["fit"] = json!("Tile");
         m["effects"][0]["kind"] = json!("Glow");
         m["sparkle"] = json!(true);
@@ -246,7 +246,7 @@ pub(crate) mod tests {
         let video = &show.cues[0];
         assert!(video.kind.is_known() && video.kind.unknown_note().is_none());
         let m = video.kind.media().expect("a video");
-        assert!(matches!(m.transition, Transition::Other(k) if k.name() == "Wipe"));
+        assert!(matches!(m.transition, Transition::Other(k) if k.name() == "Morph"));
         assert!(matches!(m.fit, Fit::Other(k) if k.name() == "Tile"));
         assert!(matches!(m.effects[0].kind, EffectKind::Other(k) if k.name() == "Glow"));
         assert!(!m.effects[0].kind.is_video() && !m.effects[0].kind.is_sound());
@@ -384,7 +384,7 @@ pub(crate) mod tests {
         let mut show = Show::default();
         let mut c = show.make_cue(CueType::Text, None, 0);
         let mut v = serde_json::to_value(&c).unwrap();
-        v["kind"]["Text"]["media"]["transition"] = json!("Wipe");
+        v["kind"]["Text"]["media"]["transition"] = json!("Morph");
         v["kind"]["Text"]["media"]["fit"] = json!("Tile");
         v["kind"]["Text"]["media"]["fade_in"] = json!(0.0);
         c = serde_json::from_value(v.clone()).unwrap();
@@ -522,12 +522,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_value_it_doesnt_know_is_kept_once_however_often_it_is_read() {
-        let a: Transition = serde_json::from_str("\"Wipe\"").unwrap();
-        let b: Transition = serde_json::from_str("\"Wipe\"").unwrap();
-        let c: Transition = serde_json::from_str("\"Iris\"").unwrap();
+        let a: Transition = serde_json::from_str("\"Morph\"").unwrap();
+        let b: Transition = serde_json::from_str("\"Morph\"").unwrap();
+        let c: Transition = serde_json::from_str("\"Venetian\"").unwrap();
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert_eq!(serde_json::to_string(&a).unwrap(), "\"Wipe\"");
+        assert_eq!(serde_json::to_string(&a).unwrap(), "\"Morph\"");
         // The ones it knows read as themselves.
         for t in Transition::ALL {
             let j = serde_json::to_string(&t).unwrap();

@@ -614,3 +614,32 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   Mode. A follower marks from its own starts (the same commands); one that joins late lacks the
   marks from before it joined. Tests: `engine/played_tests.rs`, `show.rs` (`a_flag_is_kept_…`, `find_takes_flagged_…`),
   `show/props_tests.rs`.
+
+## Wipes (Dec 2026): `show/wipes.rs`, `engine/wipes_tests.rs`
+
+  Model: `Transition::Wipe`, `Iris`, `ClockWipe` (unit variants, so `Transition` stays `Copy`/
+  `Eq` and in `ALL`; `wipe_shape()` → `WipeShape` Line/Iris/Clock; `hands_over()` = Crossfade or
+  a wipe, used where a crossfade's hand-over is meant: a group's `crossfade_into_next`, the chase,
+  Test Mode's ceiling). `MediaCue::wipe: WipeLook { direction: WipeDirection, soft }` (unwritten
+  at its default, `compat::lenient`: a look that can't be read is the default), pasted with Time
+  (`props.rs`). `WipeDirection`: eight compass ways (a line), Open/Close (iris), Clockwise/
+  Anticlockwise, and `Other(Kept)`; `WipeLook::direction_for(shape)` gives the shape's first way
+  for one not its own (a newer NewQ's, a line's way left on an iris); `soft()` 0..`MAX_SOFT`
+  (0.5), NaN 0. A later NewQ's wipe kind is `Transition::Other` (fades in, as before); an older
+  NewQ (0.27.2 on) reads ours as its `Other`, fades in, and drops `wipe` when it saves.
+  Engine: the `(None, t) if t.wipe_shape()` arm of the entry match: `fade_in` > 0 gives
+  `EntryAction::Wipe { time, curve }` and `ActiveCue::wipe = WipeRun` (shape, the cue's look at
+  its start, `progress: Param` 0 → 1 on `m.curve`), its opacity at base at once and its volume
+  over `fade_in`; no time is a `Cut`. A crossfade overlap (`o.secs`: a group's next child, a
+  timeline's overlap) wipes over that time when the transition is a wipe. `progress` steps beside
+  the opacity (`a.started && !paused`, the timeline's clock by `follow`, `levels_wait`) and is
+  dropped at 1. `apply_entry`'s `Wipe` arm calls `ActiveCue::wiped_from` (`displays.rs`) on what a
+  crossfade would fade: off all its displays, its opacity held (a ramp to its own value) and its
+  sound faded over the time, `stopping`, so it goes when they end, the tick after the wipe's
+  (its ramp starts the tick the entry is applied); off some, a 1 → 1 `exit` per display there.
+  `LayerRef::wipe` (`WipeRun::at`) → `LayerMix::wipe` (`compositor-and-displays.md`). Tests
+  (`engine/wipes_tests.rs`, text cues, the test's `dt`): each shape at its level from the start,
+  on the S-curve at ¼ and ½, the old one whole under it with its sound falling, gone on the tick
+  the wipe ends; no time cuts; a pause holds it; one display of two; a playlist group starts the
+  next early and wipes over the last. `show/wipes.rs`'s tests: serde both ways, an old file and
+  the default unwritten, a newer NewQ's direction/field/kind kept, the shape's own ways.

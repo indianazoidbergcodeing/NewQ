@@ -5371,6 +5371,8 @@ impl Mixed {
                 .as_ref()
                 .filter(|s| s.draws() && !l.carded)
                 .cloned(),
+            // A card for a file not here yet is shown whole, never wiped.
+            wipe: l.wipe.filter(|_| !l.carded),
             picture: picture.map(|p| match p.from {
                 // A file's picture once read and uploaded; nothing of the
                 // cue shows till then, inverted or not.
@@ -7166,6 +7168,7 @@ mod tests {
                 carded: false,
                 mask_card: false,
                 matte_cycle: false,
+                wipe: None,
             }
         }
 

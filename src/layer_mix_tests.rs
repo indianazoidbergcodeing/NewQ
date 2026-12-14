@@ -7,7 +7,7 @@ use super::*;
 use crate::deep::tests::{gpu, halves, read, target_of};
 use crate::fx::VideoFx;
 use crate::gpu::{DrawGroup, DrawLayer, Geometry, Gpu, LayerTexture, Slot, corner_pin};
-use crate::show::{ColorAdjust, MaskKind};
+use crate::show::{ColorAdjust, MaskKind, WipeDirection, WipeLook, WipeShape};
 
 const SIZE: (u32, u32) = (64, 48);
 const EIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -689,4 +689,184 @@ fn a_resized_blended_preview_keeps_at_most_two_scratch_sizes() {
         );
     }
     assert_eq!(gpu.compositor.mix.scratches_made(), 50, "each size drew");
+}
+
+fn wipe(shape: WipeShape, direction: WipeDirection, soft: f32, progress: f32) -> LayerMix {
+    let look = WipeLook { direction, soft };
+    LayerMix {
+        wipe: Some(WipeAt::new(shape, &look, progress)),
+        ..Default::default()
+    }
+}
+
+/// Every pixel's red, against `want` (canvas point, 0..1, of its middle):
+/// the most any is off by, and where.
+fn worst_off(px: &[[f32; 4]], want: impl Fn([f32; 2]) -> f32) -> (f32, (u32, u32)) {
+    let mut worst = (0.0f32, (0, 0));
+    for y in 0..SIZE.1 {
+        for x in 0..SIZE.0 {
+            let c = [
+                (x as f32 + 0.5) / SIZE.0 as f32,
+                (y as f32 + 0.5) / SIZE.1 as f32,
+            ];
+            let off = (at(px, x, y)[0] - want(c)).abs();
+            if off > worst.0 {
+                worst = (off, (x, y));
+            }
+        }
+    }
+    worst
+}
+
+/// A white picture wiping on over black, drawn at points along each wipe
+/// (every shape, every way, hard and soft), is what the CPU's sums say at
+/// every pixel, at 8 bits and at 16.
+#[test]
+fn a_wipe_shows_the_picture_where_it_has_reached_at_every_point_along_it() {
+    let Some(gpu) = gpu() else { return };
+    let white = solid(&gpu, [255, 255, 255, 255]);
+    let black = solid(&gpu, [0, 0, 0, 255]);
+    for format in [EIGHT, SIXTEEN] {
+        // Two levels of 8 bits: sampling at a pixel's middle against the
+        // smoothstep's own rounding.
+        let step = 2.5 / 255.0;
+        for shape in [WipeShape::Line, WipeShape::Iris, WipeShape::Clock] {
+            for &direction in shape.directions() {
+                for soft in [0.0, 0.25] {
+                    for progress in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                        let mix = wipe(shape, direction, soft, progress);
+                        let px = draw(
+                            &gpu,
+                            format,
+                            vec![layer(&black, 1.0, &PLAIN), layer(&white, 1.0, &mix)],
+                        );
+                        let w = mix.wipe.unwrap();
+                        let (off, (x, y)) = worst_off(&px, |c| wipe_reference(&w, SIZE, c));
+                        // The clock's middle pixels are all edge: one of
+                        // those may round either way.
+                        let near_middle = shape == WipeShape::Clock
+                            && (x as i32 - 32).abs() <= 1
+                            && (y as i32 - 24).abs() <= 1;
+                        assert!(
+                            off <= step || near_middle,
+                            "{shape:?} {direction:?} soft {soft} at {progress} ({format:?}): \
+                             ({x}, {y}) off by {off}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// At its start a wipe shows nothing of the picture; at its end all of it,
+/// exactly as the picture drawn plainly.
+#[test]
+fn a_wipe_shows_nothing_at_its_start_and_the_plain_picture_at_its_end() {
+    let Some(gpu) = gpu() else { return };
+    let pic = picture(&gpu, SIZE, |x, y| [(x * 4) as u8, (y * 5) as u8, 90, 255]);
+    let under = solid(&gpu, [20, 200, 40, 255]);
+    let plain = draw(
+        &gpu,
+        EIGHT,
+        vec![layer(&under, 1.0, &PLAIN), layer(&pic, 0.8, &PLAIN)],
+    );
+    let bare = draw(&gpu, EIGHT, vec![layer(&under, 1.0, &PLAIN)]);
+    for shape in [WipeShape::Line, WipeShape::Iris, WipeShape::Clock] {
+        for &direction in shape.directions() {
+            for soft in [0.0, 0.5] {
+                let start = wipe(shape, direction, soft, 0.0);
+                let px = draw(
+                    &gpu,
+                    EIGHT,
+                    vec![layer(&under, 1.0, &PLAIN), layer(&pic, 0.8, &start)],
+                );
+                assert_eq!(px, bare, "{shape:?} {direction:?} {soft}: nothing at 0");
+                let end = wipe(shape, direction, soft, 1.0);
+                let px = draw(
+                    &gpu,
+                    EIGHT,
+                    vec![layer(&under, 1.0, &PLAIN), layer(&pic, 0.8, &end)],
+                );
+                assert_eq!(px, plain, "{shape:?} {direction:?} {soft}: all at 1");
+            }
+        }
+    }
+}
+
+/// What each wipe means, in the CPU's sums: half way, a wipe left to right
+/// has covered the left half; an iris opening, the middle; one closing, the
+/// corners; a clock, the right half (clockwise) or the left.
+#[test]
+fn the_wipe_reference_is_what_each_wipe_means() {
+    let at_half = |shape, direction, c| {
+        wipe_reference(
+            &WipeAt::new(
+                shape,
+                &WipeLook {
+                    direction,
+                    soft: 0.0,
+                },
+                0.5,
+            ),
+            (1600, 900),
+            c,
+        )
+    };
+    use WipeDirection::*;
+    use WipeShape::*;
+    let (left, right, top, bottom) = ([0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]);
+    let (middle, corner) = ([0.5, 0.5], [0.02, 0.98]);
+    for (shape, dir, shown, hidden) in [
+        (Line, Right, left, right),
+        (Line, Left, right, left),
+        (Line, Down, top, bottom),
+        (Line, Up, bottom, top),
+        (Line, DownRight, [0.1, 0.1], [0.9, 0.9]),
+        (Line, UpLeft, [0.9, 0.9], [0.1, 0.1]),
+        (Line, DownLeft, [0.9, 0.1], [0.1, 0.9]),
+        (Line, UpRight, [0.1, 0.9], [0.9, 0.1]),
+        (Iris, Open, middle, corner),
+        (Iris, Close, corner, middle),
+        (Clock, Clockwise, [0.9, 0.4], [0.1, 0.4]),
+        (Clock, Anticlockwise, [0.1, 0.4], [0.9, 0.4]),
+    ] {
+        assert_eq!(at_half(shape, dir, shown), 1.0, "{shape:?} {dir:?} shows");
+        assert_eq!(at_half(shape, dir, hidden), 0.0, "{shape:?} {dir:?} hides");
+    }
+    // An iris is round on the display, whatever its shape: as far across
+    // as down is as far along.
+    let iris = WipeAt::new(Iris, &WipeLook::default(), 0.4);
+    let across = wipe_reference(&iris, (1600, 900), [0.5 + 0.3 * 900.0 / 1600.0, 0.5]);
+    let down = wipe_reference(&iris, (1600, 900), [0.5, 0.8]);
+    assert!((across - down).abs() < 1e-3, "{across} {down}");
+    // A soft edge is a ramp, not a step.
+    let soft = WipeAt::new(
+        Line,
+        &WipeLook {
+            direction: Right,
+            soft: 0.3,
+        },
+        0.5,
+    );
+    let ramp: Vec<f32> = (0..10)
+        .map(|i| wipe_reference(&soft, (1000, 10), [i as f32 / 10.0, 0.5]))
+        .collect();
+    assert!(ramp.windows(2).all(|w| w[0] >= w[1]), "{ramp:?}");
+    assert!(
+        ramp.iter().filter(|v| **v > 0.01 && **v < 0.99).count() >= 2,
+        "{ramp:?}"
+    );
+}
+
+/// A wipe makes the layer drawn by the mask pipeline only while it is under
+/// way; without one, the layer is plain again.
+#[test]
+fn a_layer_is_plain_again_once_its_wipe_is_over() {
+    assert!(!wipe(WipeShape::Line, WipeDirection::Right, 0.0, 0.5).is_plain());
+    assert!(LayerMix::default().is_plain());
+    let u = MixUniform::of(&wipe(WipeShape::Iris, WipeDirection::Close, 0.1, 0.5), SIZE);
+    assert_eq!(u.wipe, [2.0, 0.5, 0.1, 64.0 / 48.0]);
+    assert_eq!(u.wdir[2], 1.0);
+    assert_eq!(MixUniform::of(&LayerMix::default(), SIZE).wipe[0], 0.0);
 }

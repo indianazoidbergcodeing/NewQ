@@ -12611,6 +12611,9 @@ fn media_inspector(
                     curve_combo(ui, "media_curve", &mut m.curve);
                 });
                 ui.end_row();
+                if let Some(shape) = m.transition.wipe_shape() {
+                    wipe_rows(ui, shape, &mut m.wipe);
+                }
                 ui.label("");
                 ui.label(RichText::new(m.transition.description()).weak().small());
                 ui.end_row();
@@ -14231,6 +14234,35 @@ fn color_inspector(ui: &mut Ui, c: &mut ColorAdjust) {
     {
         *c = ColorAdjust::default();
     }
+}
+
+/// A wipe's way and soft edge (`show::wipes`), shown only for a wipe: the
+/// ways its shape has, and the edge as a share of its travel. A way this
+/// NewQ doesn't know (a newer one's) is kept until another is chosen.
+fn wipe_rows(ui: &mut Ui, shape: crate::show::WipeShape, look: &mut crate::show::WipeLook) {
+    ui.label("Direction");
+    let now = look.direction_for(shape);
+    let mut way = now;
+    egui::ComboBox::from_id_salt("wipe_direction")
+        .selected_text(way.label())
+        .show_ui(ui, |ui| {
+            for &w in shape.directions() {
+                ui.selectable_value(&mut way, w, w.label());
+            }
+        });
+    if way != now {
+        look.direction = way;
+    }
+    ui.end_row();
+    ui.label("Soft edge");
+    let mut soft = look.soft();
+    percent(ui, &mut soft, 0.2).on_hover_text(
+        "How wide the wipe's edge fades, as a share of the way it travels (0: a hard edge)",
+    );
+    if soft != look.soft() {
+        look.soft = soft.max(0.0).min(crate::show::wipes::MAX_SOFT);
+    }
+    ui.end_row();
 }
 
 fn percent(ui: &mut Ui, v: &mut f32, speed: f64) -> egui::Response {

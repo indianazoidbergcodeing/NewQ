@@ -288,6 +288,25 @@ impl Clip<'_> {
         self.leave_sound(t, curve);
     }
 
+    /// A picture coming in on the displays `on` wipes over it there: it
+    /// stays fully up under the wipe and is gone from them when it ends, its
+    /// sound fading meanwhile (off all of them: as a crossfade's).
+    fn wiped_from(&mut self, on: &[OutputId], t: f64, secs: f64, curve: Curve) {
+        let hit: Vec<OutputId> = self.full().into_iter().filter(|o| on.contains(o)).collect();
+        if hit.is_empty() {
+            return;
+        }
+        let secs = secs.max(0.0);
+        for s in &mut self.screens {
+            if hit.contains(&s.output) {
+                s.gone = Some(t + secs);
+                // Held at full till then (the engine's exit goes at its end).
+                s.exit = (secs > 0.0).then(|| Track::new(1.0, 1.0, t, secs, Curve::Linear));
+            }
+        }
+        self.leave_sound(t, curve);
+    }
+
     /// No longer fully on any display, only leaving some: its sound fades with
     /// the longest of those, and it is gone when they are done.
     fn leave_sound(&mut self, t: f64, curve: Curve) {
@@ -859,9 +878,12 @@ fn enter(show: &Show, key: TimelineKey, clips: &mut [Clip], i: usize, t: f64, du
         let here: Vec<OutputId> = clips[i].screens.iter().map(|s| s.output).collect();
         let crossfade = match &ov {
             Some(o) => Some(o.secs),
-            None => (m.transition == Transition::Crossfade).then_some(m.fade_in.max(0.0)),
+            None => m.transition.hands_over().then_some(m.fade_in.max(0.0)),
         };
         let cut = ov.is_none() && (m.transition == Transition::Cut || crossfade == Some(0.0));
+        // A wipe (over an overlap too): what it covers stays up under it
+        // and goes at its end (`show::wipes`).
+        let wipes = m.transition.wipe_shape().is_some() && crossfade.is_some_and(|s| s > 0.0);
         for (j, o) in clips.iter_mut().enumerate() {
             if j == i || !o.picture || !o.up_at(t) || !o.showing(t).iter().any(|d| here.contains(d))
             {
@@ -878,6 +900,8 @@ fn enter(show: &Show, key: TimelineKey, clips: &mut [Clip], i: usize, t: f64, du
             }
             if cut {
                 o.cut_from(&here, t);
+            } else if let Some(secs) = crossfade.filter(|_| wipes) {
+                o.wiped_from(&here, t, secs, m.curve);
             } else if let Some(secs) = crossfade {
                 o.crossfade_from(&here, t, secs, m.curve);
             }
@@ -895,12 +919,17 @@ fn enter(show: &Show, key: TimelineKey, clips: &mut [Clip], i: usize, t: f64, du
     c.entered = true;
     // Its own transition: (seconds for opacity, for volume).
     let half = (m.fade_in / 2.0).max(0.0);
+    let wiped = c.picture && m.transition.wipe_shape().is_some();
     let (fade_op, fade_vol) = if let Some(o) = &ov {
-        (o.secs, o.secs)
+        (if wiped { 0.0 } else { o.secs }, o.secs)
     } else if c.dip {
         (0.0, half)
     } else if c.picture && m.transition == Transition::Cut {
         (0.0, 0.0)
+    } else if wiped {
+        // At its own opacity from the start; a seek's clips cut in, so
+        // nothing of the wipe itself is drawn from here.
+        (0.0, m.fade_in.max(0.0))
     } else {
         (m.fade_in.max(0.0), m.fade_in.max(0.0))
     };

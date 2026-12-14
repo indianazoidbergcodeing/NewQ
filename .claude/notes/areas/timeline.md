@@ -166,3 +166,12 @@ is a piece of a longer entry that covered several areas.
   `Track`s from the clip's own place); `Alive::place` (`PlaceRamp`: each part's own `PartMove`,
   so each arrives on its own time and curve) is put on the cue by `chase_levels` as a `LivePlace`
   going on with the run's clock.
+
+## Wipes in the chase (Dec 2026)
+
+  `chase.rs`: a clip whose transition is a wipe (`wipe_shape`, its fade-in or an overlap's time)
+  takes what it covers off by `Clip::wiped_from`: held at full (a 1 → 1 track, a per-display exit
+  of 1 → 1 for a display of several) and gone at the wipe's end, its sound fading; the wiping
+  clip has no opacity ramp, only its volume's. A seek's clips cut in, so no wipe is drawn after a
+  seek; the covered clip is under the new one until the end. Test:
+  `chase/tests.rs::a_wipe_leaves_what_it_covers_up_till_its_end`.

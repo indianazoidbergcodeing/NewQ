@@ -3219,3 +3219,89 @@ fn a_followers_played_marks_go_with_another_show_and_stay_through_edits() {
     );
     assert!(!another_show(&mut followed, show_identity(5)));
 }
+
+// ---- A wipe on every computer ----
+
+impl World {
+    /// Computer `k`'s wipe on `cue` now (its progress), if one is under way.
+    fn wipe(&self, k: usize, cue: CueId) -> Option<f32> {
+        self.nodes[k]
+            .engine
+            .active
+            .iter()
+            .find(|a| a.cue_id == cue)
+            .and_then(|a| a.wipe.as_ref())
+            .map(|w| w.progress.value)
+    }
+
+    fn plays(&self, k: usize, cue: CueId) -> bool {
+        self.nodes[k].engine.active.iter().any(|a| a.cue_id == cue)
+    }
+}
+
+/// A picture wiping in over another, fired on the primary: every display
+/// computer draws the wipe, at the same shared time within a frame or two
+/// of the primary's (each steps it from its own start, as a crossfade's
+/// level is), never jumping; what it covers stays up under it there until
+/// its own wipe ends, then goes; nothing is put right (R21).
+#[test]
+fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() {
+    let mut w = World::new(2, Network::wired(), 12);
+    let under = w.with_text();
+    let over = w.with_text();
+    {
+        let c = w.ts.show.cues.last_mut().unwrap();
+        let m = c.kind.media_mut().unwrap();
+        m.transition = crate::show::Transition::Iris;
+        m.fade_in = 2.0;
+        m.curve = crate::show::Curve::Linear;
+    }
+    w.run(4.0);
+    w.acts(&[(4.5, Act::FireCue(under)), (6.0, Act::FireCue(over))]);
+    w.run(5.9);
+    let before: Vec<u64> = (1..3)
+        .map(|k| w.nodes[k].follower.as_ref().unwrap().corrections)
+        .collect();
+    let mut seen: Vec<Vec<f32>> = vec![Vec::new(); 3];
+    let mut apart: f32 = 0.0;
+    let mut t = 5.9;
+    while t < 9.0 {
+        t += 1.0 / 240.0;
+        w.run(t);
+        let p: Vec<Option<f32>> = (0..3).map(|k| w.wipe(k, over)).collect();
+        for k in 0..3 {
+            if let Some(v) = p[k] {
+                seen[k].push(v);
+                assert!(w.plays(k, under), "computer {k} uncovered it early at {v}");
+            }
+            if let (Some(a), Some(b)) = (p[0], p[k]) {
+                apart = apart.max((a - b).abs());
+            }
+        }
+    }
+    for (k, s) in seen.iter().enumerate() {
+        assert!(
+            s.iter().any(|v| *v > 0.2) && s.iter().any(|v| *v > 0.8),
+            "computer {k} drew the wipe: {s:?}"
+        );
+        let most = s
+            .windows(2)
+            .map(|p| (p[1] - p[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(most < 0.03, "computer {k}'s wipe jumped by {most}");
+        assert!(w.plays(k, over), "computer {k} plays the new picture");
+        assert!(
+            !w.plays(k, under),
+            "computer {k}: the old one went at the end"
+        );
+    }
+    // Two 60 fps frames of a 2 s wipe, and the command's way over the LAN.
+    assert!(apart < 0.02, "the computers' wipes were {apart} apart");
+    for k in 1..3 {
+        assert_eq!(
+            w.nodes[k].follower.as_ref().unwrap().corrections,
+            before[k - 1],
+            "computer {k}: nothing put right"
+        );
+    }
+}

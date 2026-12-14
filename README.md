@@ -541,6 +541,17 @@ stays on the computer until you send it yourself.
     that display fades out and stops.
   - **Dip to black** / **Dip to white**: the display fades to the colour, the new
     content replaces the old underneath, then fades up from the colour.
+  - **Wipe**, **Iris** and **Clock wipe**: the new content is wiped on across the
+    display at its own level, over the transition time and on the cue's fade curve.
+    What it covers stays up underneath, its sound fading, and stops when the wipe
+    ends, as a crossfade hands over. A wipe goes left to right, right to left, top
+    to bottom, bottom to top or corner to corner; an iris opens from the middle or
+    closes to it (round on any display); a clock wipe sweeps round the middle from
+    twelve o'clock, clockwise or anticlockwise. *Soft edge* (Time & loops tab)
+    blurs the edge by a share of the way it travels. The wipe runs across the
+    display, not across the picture: a picture smaller than its display (a
+    letterboxed film, a line of text) is wiped on where it is, and what it covers
+    is still seen around it until the wipe ends, then goes.
   - **Cut**: replaces what's showing instantly.
   - **Fade in over**: fades in on top and leaves what's showing running (for layering).
 

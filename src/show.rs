@@ -26,10 +26,12 @@ pub mod masks;
 pub mod props;
 pub mod text_style;
 pub mod variants;
+pub mod wipes;
 pub use faders::{MidiFader, ValueTarget};
 pub use masks::{BlendMode, CueMask, MaskChannel, MaskFrom, MaskKind, MaskPicture, MaskShape};
 pub use text_style::{TextBox, TextFont, TextOutline, TextSpan};
 pub use variants::{CueVariants, VariantSet};
+pub use wipes::{WipeAt, WipeDirection, WipeLook, WipeShape};
 pub mod room;
 pub use room::{Panning, PartMove, Place, PlaceTarget, Placed, Speaker};
 #[cfg(test)]
@@ -1958,6 +1960,13 @@ pub enum Transition {
     DipToBlack,
     /// Fade what is showing to white, then fade up the new content.
     DipToWhite,
+    /// Wipe the new content on with a straight edge (`MediaCue::wipe`: its
+    /// way and soft edge); what it covers stops when it ends (`show::wipes`).
+    Wipe,
+    /// Wipe the new content on with a circle, opening or closing.
+    Iris,
+    /// Wipe the new content on with a hand sweeping round the middle.
+    ClockWipe,
     /// One a newer NewQ wrote, kept as it was written (`show::compat`). It
     /// enters as `FadeIn` here, over its fade-in time: it takes nothing away
     /// from what is showing, which a transition this NewQ doesn't know could
@@ -1967,10 +1976,13 @@ pub enum Transition {
 }
 
 impl Transition {
-    pub const ALL: [Transition; 5] = [
+    pub const ALL: [Transition; 8] = [
         Transition::Crossfade,
         Transition::DipToBlack,
         Transition::DipToWhite,
+        Transition::Wipe,
+        Transition::Iris,
+        Transition::ClockWipe,
         Transition::Cut,
         Transition::FadeIn,
     ];
@@ -1981,6 +1993,9 @@ impl Transition {
             Transition::Crossfade => "Crossfade",
             Transition::DipToBlack => "Dip to black",
             Transition::DipToWhite => "Dip to white",
+            Transition::Wipe => "Wipe",
+            Transition::Iris => "Iris",
+            Transition::ClockWipe => "Clock wipe",
             Transition::Other(_) => "A newer NewQ's (fades in here)",
         }
     }
@@ -1991,6 +2006,9 @@ impl Transition {
             Transition::Crossfade => "X-fade",
             Transition::DipToBlack => "Dip black",
             Transition::DipToWhite => "Dip white",
+            Transition::Wipe => "Wipe",
+            Transition::Iris => "Iris",
+            Transition::ClockWipe => "Clock",
             Transition::Other(_) => "Newer",
         }
     }
@@ -2012,6 +2030,18 @@ impl Transition {
             }
             Transition::DipToWhite => {
                 "Fades the output to white (first half), then fades this cue up (second half)."
+            }
+            Transition::Wipe => {
+                "Wipes this cue on across the display with a straight edge; what it covers \
+                 (on its own layer, if the show's layers are kept apart) stops when it ends."
+            }
+            Transition::Iris => {
+                "Wipes this cue on with a circle opening from the middle or closing to it; what \
+                 it covers stops when it ends."
+            }
+            Transition::ClockWipe => {
+                "Wipes this cue on with a hand sweeping round the middle from twelve o'clock; \
+                 what it covers stops when it ends."
             }
             Transition::Other(_) => {
                 "A transition a newer NewQ wrote, which this one doesn't know: here it fades in \
@@ -2993,6 +3023,15 @@ pub struct MediaCue {
     pub fade_out: f64,
     #[serde(default)]
     pub curve: Curve,
+    /// How a wipe looks, when `transition` is one (`show::wipes`): its way
+    /// and soft edge. Unwritten at its default; one written in a way this
+    /// NewQ can't read is the default.
+    #[serde(
+        default,
+        skip_serializing_if = "WipeLook::is_default",
+        deserialize_with = "compat::lenient"
+    )]
+    pub wipe: WipeLook,
     #[serde(default = "one")]
     pub opacity: f32,
     /// Where the sound goes (None = the show's first audio output).
@@ -3237,6 +3276,7 @@ impl MediaCue {
             fade_in: 0.0,
             fade_out: 0.0,
             curve: Curve::SCurve,
+            wipe: WipeLook::default(),
             opacity: 1.0,
             audio_output: None,
             audio_bus: None,

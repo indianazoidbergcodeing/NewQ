@@ -31,6 +31,8 @@ mod timeline;
 mod variants;
 #[cfg(test)]
 mod variants_tests;
+#[cfg(test)]
+mod wipes_tests;
 
 pub use net::{NetCorrection, NetMode};
 
@@ -701,12 +703,46 @@ enum EntryAction {
         time: f64,
         curve: Curve,
     },
+    /// A wipe (`show::wipes`): what it covers stays up under it, its sound
+    /// fading, and stops when the wipe ends.
+    Wipe {
+        time: f64,
+        curve: Curve,
+    },
     /// Second half of a dip: remove what is under the matte and fade the matte away.
     Reveal {
         matte: u64,
         time: f64,
         curve: Curve,
     },
+}
+
+/// A wipe under way on an entering picture (`ActiveCue::wipe`).
+#[derive(Clone, Debug)]
+pub struct WipeRun {
+    pub shape: crate::show::WipeShape,
+    /// Its way and soft edge, as the cue had them at its start (as its
+    /// fade-in time is).
+    pub look: crate::show::WipeLook,
+    /// Its progress, 0 to 1 on the cue's fade curve (a `Param` like its
+    /// opacity: it moves with the show's time or its timeline's clock).
+    pub progress: Param,
+}
+
+impl WipeRun {
+    fn new(m: &MediaCue, shape: crate::show::WipeShape, time: f64) -> WipeRun {
+        let mut progress = Param::new(0.0);
+        progress.ramp_to(1.0, time, m.curve);
+        WipeRun {
+            shape,
+            look: m.wipe,
+            progress,
+        }
+    }
+    /// As drawn now.
+    pub fn at(&self) -> crate::show::WipeAt {
+        crate::show::WipeAt::new(self.shape, &self.look, self.progress.value)
+    }
 }
 
 pub struct ActiveCue {
@@ -787,6 +823,9 @@ pub struct ActiveCue {
     over_by_clock: bool,
     panic: bool,
     entry: Option<EntryAction>,
+    /// The wipe it is entering by, while that is under way (`show::wipes`):
+    /// its progress ramps 0 to 1 with its levels' time, and is gone at 1.
+    pub wipe: Option<WipeRun>,
     /// The instance of the group (all together) whose child this is: its brothers
     /// are not replaced or faded by its entry, since they were meant to play with it.
     together: Option<u64>,
@@ -1148,6 +1187,9 @@ impl ActiveCue {
     fn follow(&mut self, clock: Option<(u64, f64)>) {
         self.opacity.follow(clock);
         self.volume.follow(clock);
+        if let Some(w) = &mut self.wipe {
+            w.progress.follow(clock);
+        }
         if let Some(lt) = &mut self.live_transform {
             lt.follow(clock);
         }
@@ -1162,7 +1204,9 @@ impl ActiveCue {
     }
     /// Whether a ramp of its levels waits for a clock that stands.
     fn levels_wait(&self, clocks: &ClockSteps) -> bool {
-        self.opacity.waits(clocks) || self.volume.waits(clocks)
+        self.opacity.waits(clocks)
+            || self.volume.waits(clocks)
+            || self.wipe.as_ref().is_some_and(|w| w.progress.waits(clocks))
     }
 }
 
@@ -1249,7 +1293,7 @@ fn crossfade_to(show: &Show, cue: &Cue, next: &Cue) -> Option<f64> {
         && picture(&next.kind)
         && displays(here) == displays(m)
         && here.layer == m.layer
-        && m.transition == Transition::Crossfade
+        && m.transition.hands_over()
         && m.fade_in > 0.0)
         .then_some(m.fade_in)
 }
@@ -1421,6 +1465,8 @@ pub struct LayerRef<'a> {
     /// It is another layer's track matte here: its picture masks that layer
     /// and is not drawn itself.
     pub is_matte: bool,
+    /// The wipe it is entering by, while that is under way (`show::wipes`).
+    pub wipe: Option<crate::show::WipeAt>,
 }
 
 pub enum LayerSource<'a> {
@@ -3946,6 +3992,7 @@ impl Engine {
             over_by_clock: false,
             panic: false,
             entry: None,
+            wipe: None,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4070,6 +4117,7 @@ impl Engine {
             over_by_clock: false,
             panic: false,
             entry: None,
+            wipe: None,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4406,11 +4454,42 @@ impl Engine {
                                 });
                                 (m.fade_in, m.fade_in)
                             }
+                            // A wipe: at its own opacity from the start,
+                            // shown as far as the wipe has gone; one of no
+                            // time is a cut.
+                            (None, t) if t.wipe_shape().is_some() => {
+                                let time = if m.fade_in.is_finite() {
+                                    m.fade_in
+                                } else {
+                                    0.0
+                                };
+                                if let (Some(shape), true) = (t.wipe_shape(), time > 0.0) {
+                                    active.entry = Some(EntryAction::Wipe {
+                                        time,
+                                        curve: m.curve,
+                                    });
+                                    active.wipe = Some(WipeRun::new(m, shape, time));
+                                    (0.0, time)
+                                } else {
+                                    active.entry = Some(EntryAction::Cut);
+                                    (0.0, 0.0)
+                                }
+                            }
                             (None, _) => (m.fade_in, m.fade_in),
                         };
                         let (fade_op, fade_vol) = match &overlap {
                             Some(o) if reveal.is_none() => {
-                                if active.is_visual() {
+                                // A wipe over the time it overlaps the one
+                                // before (a group's, a timeline's).
+                                let wipes = transition.wipe_shape().filter(|_| o.secs > 0.0);
+                                if let (Some(shape), true) = (wipes, active.is_visual()) {
+                                    active.entry = Some(EntryAction::Wipe {
+                                        time: o.secs,
+                                        curve: m.curve,
+                                    });
+                                    active.wipe = Some(WipeRun::new(m, shape, o.secs));
+                                } else if active.is_visual() {
+                                    active.wipe = None;
                                     active.entry = Some(EntryAction::Crossfade {
                                         time: o.secs,
                                         curve: m.curve,
@@ -4429,7 +4508,8 @@ impl Engine {
                                         }
                                     }
                                 }
-                                (o.secs, o.secs)
+                                let op = if active.wipe.is_some() { 0.0 } else { o.secs };
+                                (op, o.secs)
                             }
                             _ => (fade_op, fade_vol),
                         };
@@ -4806,8 +4886,10 @@ impl Engine {
         // A cut or crossfade whose cue has already gone (another cue's entry on the
         // same tick replaced it) replaces nothing: with no cue of its own left on
         // the display, it would clear the display.
-        if matches!(e, EntryAction::Cut | EntryAction::Crossfade { .. })
-            && !self.active.iter().any(|a| a.instance == instance)
+        if matches!(
+            e,
+            EntryAction::Cut | EntryAction::Crossfade { .. } | EntryAction::Wipe { .. }
+        ) && !self.active.iter().any(|a| a.instance == instance)
         {
             return;
         }
@@ -4854,6 +4936,14 @@ impl Engine {
                     // quick second GO) is not for this one to fade away.
                     if o.instance < instance && replaced(o) && !o.stopping && !brother(o) {
                         o.crossfade_from(&here, time, curve, run);
+                    }
+                }
+            }
+            EntryAction::Wipe { time, curve } => {
+                for o in &mut self.active {
+                    // What was there before it, as a crossfade's.
+                    if o.instance < instance && replaced(o) && !o.stopping && !brother(o) {
+                        o.wiped_from(&here, time, curve, run);
                     }
                 }
             }
@@ -5643,6 +5733,12 @@ impl Engine {
             if a.started && !paused {
                 a.opacity.step(dt, &steps);
                 a.volume.step(dt, &steps);
+                if let Some(w) = &mut a.wipe {
+                    w.progress.step(dt, &steps);
+                    if !w.progress.ramping() {
+                        a.wipe = None;
+                    }
+                }
                 if let Some(lt) = &mut a.live_transform {
                     lt.step(dt, &steps);
                 }
@@ -6846,6 +6942,7 @@ impl Engine {
                     matte_cycle: false,
                     matte: None,
                     is_matte: false,
+                    wipe: a.wipe.as_ref().map(WipeRun::at),
                 },
             ));
         }
