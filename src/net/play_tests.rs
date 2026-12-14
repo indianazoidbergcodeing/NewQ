@@ -3242,7 +3242,8 @@ impl World {
 /// A picture wiping in over another, fired on the primary: every display
 /// computer draws the wipe, at the same shared time within a frame or two
 /// of the primary's (each steps it from its own start, as a crossfade's
-/// level is), never jumping; what it covers stays up under it there until
+/// level is: the command's way and its own drawing of the picture), never
+/// jumping; what it covers stays up under it there until
 /// its own wipe ends, then goes; nothing is put right (R21).
 #[test]
 fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() {
@@ -3265,8 +3266,15 @@ fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() 
     let mut seen: Vec<Vec<f32>> = vec![Vec::new(); 3];
     let mut apart: f32 = 0.0;
     let mut t = 5.9;
+    // At the pace of the real clock: each computer draws the text on a
+    // thread of its own, as it would, before it shows (and wipes).
+    let began = std::time::Instant::now();
     while t < 9.0 {
         t += 1.0 / 240.0;
+        let ahead = (t - 5.9) - began.elapsed().as_secs_f64();
+        if ahead > 0.0 {
+            std::thread::sleep(std::time::Duration::from_secs_f64(ahead));
+        }
         w.run(t);
         let p: Vec<Option<f32>> = (0..3).map(|k| w.wipe(k, over)).collect();
         for k in 0..3 {
@@ -3295,7 +3303,8 @@ fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() 
             "computer {k}: the old one went at the end"
         );
     }
-    // Two 60 fps frames of a 2 s wipe, and the command's way over the LAN.
+    // Two 60 fps frames of a 2 s wipe (one was seen: the command reaches a
+    // follower a frame after the primary starts the cue).
     assert!(apart < 0.02, "the computers' wipes were {apart} apart");
     for k in 1..3 {
         assert_eq!(
