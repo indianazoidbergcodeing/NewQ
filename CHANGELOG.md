@@ -6,6 +6,8 @@ release page, and a release is refused if it has none.
 
 ## Unreleased
 
+## 0.51.0
+
 - **Automatic takeover.** A backup can now take control by itself when the primary stops:
   turn it on in *Settings ▸ Show network ▸ Automatic takeover* (off unless you do) and set how
   long the primary must be silent first (3 seconds unless changed). What is playing carries on
