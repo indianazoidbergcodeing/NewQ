@@ -206,7 +206,8 @@ impl Verdict {
                  network connection may be the trouble, not {primary}."
             ),
             Verdict::OthersHear(_) => format!(
-                "Automatic takeover is held: another computer of the show still hears {primary}."
+                "Automatic takeover is held: another computer of the show still hears {primary} \
+                 (or runs an older NewQ that can't say whether it does)."
             ),
             Verdict::Left => format!("{primary} closed NewQ or left the show network."),
             Verdict::NoClock => {

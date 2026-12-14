@@ -102,6 +102,9 @@ mixer's load, `media-and-streams.md`'s area).
   `every_pointer_names_a_section_that_is_on_its_page` through headings `section` (and a tab's
   label, `note_heading`) notes under cfg(test)), and `MenuItem` (`TEST_MODE_ITEM`, `MEDIA_MANAGER_ITEM`, `TIMELINE_ITEM`: the menu
   draws its `label`); re-exported from `ui` as `settings_path` etc. for `net/` and `testmode/`.
+  Show network page: `settings::AUTOMATIC_TAKEOVER` (the show's `Show::takeover`, drawn by
+  `ui/network.rs::takeover`; `network.md` has the rest); the status bar's takeover chip is
+  `UiState::takeover_line`, on the computer that took control and on the old primary.
   Words: *display* (never "output" for one), *monitor* (the thing plugged in), *screen* (a 3D
   stage surface; display computers' cards keep "Screen N"), *audio output*, *3D stage*,
   *Test Mode*, *Media manager*, *Show mode*.

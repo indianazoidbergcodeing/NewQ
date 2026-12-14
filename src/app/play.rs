@@ -551,9 +551,13 @@ impl App {
             NetMode::Off => SyncFacts::default(),
         };
         facts.start_at_login = self.ui.start_at_login;
-        // Automatic takeover: the show's setting, once it is the primary's.
+        // Automatic takeover: the show's setting, once it is the primary's
+        // (the show this computer has is the one the primary's heartbeat
+        // said in this run, not only a show kept from an earlier one).
         facts.takeover = self.show.takeover;
-        facts.show_from_primary = self.play.mode == NetMode::Follower && self.play.have.is_some();
+        facts.show_from_primary = self.play.mode == NetMode::Follower
+            && self.play.have.is_some()
+            && self.play.follower.primary_show == self.play.have;
         facts.named = self.show.named_computers();
         self.net.set_sync(facts);
     }

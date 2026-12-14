@@ -2545,12 +2545,12 @@ mod line_up {
 // ---- Automatic takeover (`net::failover`) over loopback ----
 
 /// What the app tells a backup that holds the primary's show with automatic
-/// takeover on (2 s of grace).
-fn automatic_facts() -> SyncFacts {
+/// takeover on, with this grace.
+fn automatic_facts(grace_ms: u32) -> SyncFacts {
     SyncFacts {
         takeover: crate::net::failover::Takeover {
             automatic: true,
-            grace_ms: 2000,
+            grace_ms,
         },
         show_from_primary: true,
         ..Default::default()
@@ -2560,14 +2560,16 @@ fn automatic_facts() -> SyncFacts {
 /// The primary stops without a word: the backup, which still hears the
 /// display (whose beacons say it doesn't hear the primary either), takes
 /// control by itself; the display follows it; the old primary, started again,
-/// steps down and says who took control and how.
+/// steps down and says who took control and how. The grace is longer than
+/// the sessions take to close (`SILENT_FOR`): the clock stays locked and
+/// the primary's last word is kept after its session is gone.
 #[test]
 fn the_backup_takes_control_by_itself_when_the_primary_stops() {
     let mut rig = Rig::new();
     let (p, d, b) = primary_display_backup(&mut rig);
     let (pid, bid) = (id_of(&p), id_of(&b));
     let pdir = rig.dirs[0].clone();
-    b.set_sync(automatic_facts());
+    b.set_sync(automatic_facts(8000));
     // Heard: nothing happens.
     until(&b, "the backup to say it follows", |v| {
         v.following.as_ref().is_some_and(|f| f.online)
@@ -2579,7 +2581,7 @@ fn the_backup_takes_control_by_itself_when_the_primary_stops() {
     });
     let took = bv.took.expect("how it took control");
     assert!(took.automatic);
-    assert!(took.quiet_ms > 2000, "{}", took.quiet_ms);
+    assert!(took.quiet_ms > 8000, "{}", took.quiet_ms);
     assert_eq!(bv.took_control_from_id, Some(pid));
     until(&d, "the display to follow the new primary", |v| {
         v.following
@@ -2602,7 +2604,7 @@ fn the_backup_takes_control_by_itself_when_the_primary_stops() {
 fn a_primary_that_quits_says_so_and_is_not_replaced() {
     let mut rig = Rig::new();
     let (p, _d, b) = primary_display_backup(&mut rig);
-    b.set_sync(automatic_facts());
+    b.set_sync(automatic_facts(2000));
     until(&b, "the backup to say it follows", |v| {
         v.following.as_ref().is_some_and(|f| f.online)
     });
