@@ -33,6 +33,7 @@ fn text(
         m.wipe = WipeLook {
             direction: WipeDirection::Close,
             soft: 0.1,
+            ..Default::default()
         };
     }
     let id = c.id;
@@ -88,11 +89,9 @@ fn a_wipe_covers_what_was_there_and_that_stops_when_it_ends() {
         fire(&mut e, &show, b);
         let s = on(&e, d);
         assert_eq!(s.len(), 2, "{s:?}");
-        assert_eq!(
-            (s[0].0, s[0].1, s[0].2),
-            (a, 1.0, None),
-            "the old one, whole"
-        );
+        assert_eq!((s[0].0, s[0].1), (a, 1.0), "the old one, whole");
+        let off = s[0].2.expect("the old one is wiped off");
+        assert!(off.inverse && off.progress == 0.0 && off.shape == shape);
         let w = s[1].2.expect("the new one wipes");
         assert_eq!((s[1].0, s[1].1), (b, 1.0), "at its own level");
         assert_eq!((w.shape, w.progress), (shape, 0.0));
@@ -101,6 +100,7 @@ fn a_wipe_covers_what_was_there_and_that_stops_when_it_ends() {
         let way = WipeLook {
             direction: WipeDirection::Close,
             soft: 0.1,
+            ..Default::default()
         }
         .direction_for(shape);
         assert_eq!(w.direction, way);
@@ -114,7 +114,9 @@ fn a_wipe_covers_what_was_there_and_that_stops_when_it_ends() {
                 (got - want).abs() < 1e-5,
                 "{transition:?} at {at}: {got} {want}"
             );
-            assert_eq!(s[0].1, 1.0, "what it covers stays whole");
+            assert_eq!(s[0].1, 1.0, "what it covers keeps its level");
+            let off = s[0].2.expect("wiped off by the same wipe");
+            assert!(off.inverse && (off.progress - want).abs() < 1e-5);
             let old = active(&e, a).unwrap();
             assert!(old.stopping && old.volume.value < 0.0, "its sound fades");
         }
@@ -215,7 +217,10 @@ fn a_group_starts_its_next_picture_early_to_wipe_over_the_last() {
             std::thread::sleep(Duration::from_millis(2));
         }
         let s = on(&e, d);
-        if let [(x, ox, None), (y, oy, Some(_))] = s.as_slice() {
+        if let [(x, ox, Some(xw)), (y, oy, Some(yw))] = s.as_slice()
+            && xw.inverse
+            && !yw.inverse
+        {
             assert_eq!((*x, *y), (first, next));
             assert_eq!((*ox, *oy), (1.0, 1.0), "both whole while it wipes");
             wiped = true;
@@ -223,4 +228,164 @@ fn a_group_starts_its_next_picture_early_to_wipe_over_the_last() {
     }
     assert!(wiped, "the next picture wiped over the first");
     assert!(active(&e, next).is_some());
+}
+
+/// A show of a picture `a` and a 2 s linear wipe `b` over it, both drawn,
+/// `b` a quarter of the way.
+fn wiping(transition: Transition) -> (Show, OutputId, CueId, CueId, Engine) {
+    let mut show = Show::default();
+    let d = show.outputs[0].id;
+    let a = text(&mut show, d, &[], Transition::Cut, 0.0, Curve::Linear);
+    let b = text(&mut show, d, &[], transition, 2.0, Curve::Linear);
+    let mut e = Engine::for_tests();
+    fire(&mut e, &show, a);
+    fire(&mut e, &show, b);
+    e.tick(&show, 0.5);
+    (show, d, a, b, e)
+}
+
+/// The wiper stopped part way: what it covers goes with it (never back at
+/// full and silent until the wipe's old end).
+#[test]
+fn what_a_wipe_covers_goes_when_the_wipe_is_stopped() {
+    let (show, d, a, b, mut e) = wiping(Transition::Wipe);
+    e.stop_cue(b, 0.0);
+    e.tick(&show, 0.01);
+    assert!(active(&e, b).is_none());
+    assert!(on(&e, d).is_empty(), "{:?}", on(&e, d));
+    assert!(active(&e, a).is_none(), "it went with the wipe");
+}
+
+/// The wiper faded out part way: what it covers fades with it, and both
+/// are gone together.
+#[test]
+fn what_a_wipe_covers_fades_out_with_the_wipe() {
+    let (show, d, a, b, mut e) = wiping(Transition::Iris);
+    e.stop_cue(b, 1.0);
+    e.tick(&show, 0.5);
+    let s = on(&e, d);
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert!((s[0].1 - 0.5).abs() < 0.02, "it fades with the wipe: {s:?}");
+    assert!((s[1].1 - 0.5).abs() < 0.02, "{s:?}");
+    e.tick(&show, 0.51);
+    assert!(on(&e, d).is_empty(), "{:?}", on(&e, d));
+    assert!(active(&e, a).is_none());
+}
+
+/// A wiper held by a control cue: its wipe stands, and what it covers
+/// stands with it (its sound too), then goes on and goes at the end.
+#[test]
+fn what_a_wipe_covers_holds_while_the_wipe_is_held() {
+    let (show, d, a, b, mut e) = wiping(Transition::Wipe);
+    let level = |e: &Engine| active(e, a).unwrap().volume.value;
+    let before = level(&e);
+    e.active
+        .iter_mut()
+        .find(|x| x.cue_id == b)
+        .unwrap()
+        .freeze(false, false);
+    e.tick(&show, 3.0);
+    assert!((on(&e, d)[1].2.unwrap().progress - 0.25).abs() < 1e-6);
+    assert_eq!(on(&e, d).len(), 2, "still under it: {:?}", on(&e, d));
+    assert!((level(&e) - before).abs() < 1e-3, "its sound held too");
+    e.active
+        .iter_mut()
+        .find(|x| x.cue_id == b)
+        .unwrap()
+        .unfreeze(false);
+    e.tick(&show, 1.0);
+    assert_eq!(on(&e, d).len(), 2);
+    e.tick(&show, 0.51);
+    assert_eq!(on(&e, d), vec![(b, 1.0, None)]);
+}
+
+/// A second GO part way through a wipe: what the first wipe covers goes no
+/// later than the new transition ends (a wipe's end; a crossfade's, faded
+/// over its time), never on the first wipe's old timer.
+#[test]
+fn a_second_go_mid_wipe_takes_what_the_first_covers_by_its_own_end() {
+    for second in [Transition::Wipe, Transition::Crossfade] {
+        let (mut show, d, a, _b, mut e) = wiping(Transition::Wipe);
+        let c = text(&mut show, d, &[], second, 0.5, Curve::Linear);
+        fire(&mut e, &show, c);
+        if second == Transition::Crossfade {
+            e.tick(&show, 0.25);
+            let s = on(&e, d);
+            let old = s.iter().find(|x| x.0 == a).expect("still fading");
+            assert!(
+                (old.1 - 0.5).abs() < 0.02,
+                "{second:?}: fades with it: {s:?}"
+            );
+        } else {
+            e.tick(&show, 0.25);
+        }
+        e.tick(&show, 0.26);
+        assert!(active(&e, a).is_none(), "{second:?}: gone by its end");
+        assert_eq!(on(&e, d).last().unwrap().0, c);
+    }
+}
+
+/// A film covered by a wipe that ends before the wipe does holds its last
+/// frame until the wipe is over (never black in the part not yet wiped).
+#[test]
+fn a_covered_film_that_ends_mid_wipe_holds_its_last_frame() {
+    let Some((ff, film)) = crate::media::test_media("testsrc_10s.mp4") else {
+        return;
+    };
+    let mut show = Show::default();
+    let d = show.outputs[0].id;
+    let mut c = show.make_cue(CueType::Video, Some(film), show.cues.len());
+    {
+        let m = c.kind.media_mut().unwrap();
+        m.output = Some(d);
+        m.transition = Transition::Cut;
+        m.fade_in = 0.0;
+        m.fade_out = 0.0;
+        m.end = Some(0.6);
+        m.hold_last_frame = false;
+        m.volume_db = MIN_DB;
+    }
+    let v = c.id;
+    show.cues.push(c);
+    let b = text(&mut show, d, &[], Transition::Wipe, 3.0, Curve::Linear);
+    let mut e = Engine::for_tests();
+    e.ff = Some(ff);
+    e.fire(&show, v);
+    let t0 = Instant::now();
+    while !on(&e, d).iter().any(|x| x.0 == v) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the film never showed"
+        );
+        e.tick(&show, 0.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fire(&mut e, &show, b);
+    // In real time (the film's decoder runs on its own): past its end and
+    // up to the wipe's.
+    let mut last = Instant::now();
+    let mut held = false;
+    loop {
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "the wipe never ended"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        let dt = last.elapsed().as_secs_f64();
+        last = Instant::now();
+        e.tick(&show, dt);
+        let s = on(&e, d);
+        let wiping = s.iter().any(|x| x.0 == b && x.2.is_some());
+        if !wiping {
+            break;
+        }
+        assert!(
+            s.iter().any(|x| x.0 == v),
+            "the film went part way through the wipe: {s:?}"
+        );
+        let a = active(&e, v).unwrap();
+        held |= a.elapsed > 0.8;
+    }
+    assert!(held, "the film reached its end during the wipe");
+    assert!(active(&e, v).is_none(), "and went at its end");
 }

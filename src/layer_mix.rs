@@ -178,7 +178,7 @@ pub struct MixUniform {
     /// 2 an iris, 3 a clock), how far it has gone (0..1), its soft edge (a
     /// share of its travel), the canvas's width over its height), and (a
     /// straight edge's steps across and down, 1 for an iris closing or a
-    /// clock going anticlockwise, 0).
+    /// clock going anticlockwise, 1 for what a wipe covers (inverted)).
     pub wipe: [f32; 4],
     pub wdir: [f32; 4],
 }
@@ -289,9 +289,10 @@ fn wipe_rows(w: &WipeAt, canvas: (u32, u32)) -> [[f32; 4]; 2] {
     let aspect = canvas.0.max(1) as f32 / canvas.1.max(1) as f32;
     let (dx, dy) = w.direction.steps();
     let back = if w.direction.reversed() { 1.0 } else { 0.0 };
+    let inverse = if w.inverse { 1.0 } else { 0.0 };
     [
         [w.shape.code() as f32, w.progress, w.soft, aspect],
-        [f32::from(dx), f32::from(dy), back, 0.0],
+        [f32::from(dx), f32::from(dy), back, inverse],
     ]
 }
 
@@ -393,8 +394,9 @@ fn wipe_place(c: vec2<f32>, cpx: vec2<f32>) -> vec2<f32> {
         let d = length(q) / r;
         return vec2<f32>(select(d, 1.0 - d, back), px / r);
     }
-    // From twelve o'clock, clockwise on the display (y is down).
-    var a = fract(atan2(q.x, -q.y) / 6.2831853 + 1.0);
+    // From twelve o'clock, clockwise on the display (y is down); the very
+    // middle (where atan2 is no angle) as twelve o'clock.
+    var a = select(fract(atan2(q.x, -q.y) / 6.2831853 + 1.0), 0.0, length(q) < 0.000001);
     if (back) {
         a = 1.0 - a;
     }
@@ -403,11 +405,17 @@ fn wipe_place(c: vec2<f32>, cpx: vec2<f32>) -> vec2<f32> {
 
 // How much of the layer a wipe that has gone `p.wipe.y` of its way lets
 // through at canvas point `c`: none at 0, all at 1, the soft edge (at least a
-// pixel) travelling from before the start to past the end.
+// pixel) travelling from before the start to past the end. Inverted (what
+// the wipe covers, `p.wdir.w`): all at 0, and taken off a pixel inside the
+// soft edge's inner end, where the wipe is whole, so nothing under them both
+// shows through the edge.
 fn wipe_cover(c: vec2<f32>, cpx: vec2<f32>) -> f32 {
     let d = wipe_place(c, cpx);
     let f = max(p.wipe.z, d.y);
     let e = p.wipe.y * (1.0 + f);
+    if (p.wdir.w >= 0.5) {
+        return smoothstep(e - f - d.y, e - f, d.x);
+    }
     return 1.0 - smoothstep(e - f, e, d.x);
 }
 
@@ -418,7 +426,7 @@ fn cover(in: VOut, least: f32, cpx: vec2<f32>) -> f32 {
         m = wipe_cover(in.canvas, cpx);
     }
     if (p.mix.y != 0u) {
-        m = shape_cover(in.uv, least);
+        m = m * shape_cover(in.uv, least);
     }
     if (p.mix.z != 0u) {
         var v = 0.0;
@@ -615,7 +623,11 @@ pub fn wipe_reference(w: &WipeAt, canvas: (u32, u32), c: [f32; 2]) -> f32 {
                 (if back { 1.0 - d } else { d }, px / r)
             } else {
                 let tau = std::f32::consts::TAU;
-                let a = (q[0].atan2(-q[1]) / tau + 1.0).fract();
+                let a = if len(q[0], q[1]) < 0.000001 {
+                    0.0
+                } else {
+                    (q[0].atan2(-q[1]) / tau + 1.0).fract()
+                };
                 let a = if back { 1.0 - a } else { a };
                 (a, (px / (tau * len(q[0], q[1]).max(0.0001))).min(1.0))
             }
@@ -623,8 +635,14 @@ pub fn wipe_reference(w: &WipeAt, canvas: (u32, u32), c: [f32; 2]) -> f32 {
     };
     let f = row[2].max(px);
     let e = row[1] * (1.0 + f);
-    let t = ((d - (e - f)) / f).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
+    let smooth = |lo: f32, hi: f32, x: f32| {
+        let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    if dir[3] >= 0.5 {
+        return smooth(e - f - px, e - f, d);
+    }
+    1.0 - smooth(e - f, e, d)
 }
 
 /// Which pipeline a layer is drawn with.

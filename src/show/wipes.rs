@@ -126,7 +126,7 @@ pub const MAX_SOFT: f32 = 0.5;
 
 /// How a cue's wipe looks (`MediaCue::wipe`), whichever wipe it is: unwritten
 /// at its default (a hard edge, the shape's first way).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WipeLook {
     #[serde(default, skip_serializing_if = "is_default_direction")]
     pub direction: WipeDirection,
@@ -134,6 +134,10 @@ pub struct WipeLook {
     /// `MAX_SOFT`).
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub soft: f32,
+    /// Fields a newer NewQ wrote that this one doesn't know, kept as they
+    /// were written (`show::compat`).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn is_default_direction(d: &WipeDirection) -> bool {
@@ -170,12 +174,15 @@ impl WipeLook {
 
 /// A wipe as drawn at one moment: its shape, way, soft edge and how far it
 /// has gone (0: nothing of the picture shows; 1: all of it).
+/// `inverse`: the same wipe on what it covers, which it takes off as it
+/// goes (all of that shows at 0, none at 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WipeAt {
     pub shape: WipeShape,
     pub direction: WipeDirection,
     pub soft: f32,
     pub progress: f32,
+    pub inverse: bool,
 }
 
 impl WipeAt {
@@ -189,6 +196,14 @@ impl WipeAt {
             } else {
                 1.0
             },
+            inverse: false,
+        }
+    }
+    /// The same wipe on what it covers.
+    pub fn inverse(self) -> WipeAt {
+        WipeAt {
+            inverse: true,
+            ..self
         }
     }
 }
@@ -222,6 +237,7 @@ mod tests {
         m.wipe = WipeLook {
             direction: WipeDirection::Close,
             soft: 0.1,
+            ..Default::default()
         };
         let v = serde_json::to_value(&m).unwrap();
         assert_eq!(v["transition"], json!("Iris"));
@@ -287,10 +303,23 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_newqs_fields_in_a_wipe_are_kept_as_written() {
+        let mut m = MediaCue::new_visual("a.png".into(), None);
+        m.transition = Transition::Wipe;
+        let mut v = serde_json::to_value(&m).unwrap();
+        v["wipe"] = json!({"direction": "Left", "twist": 3, "glow": {"on": true}});
+        let read: MediaCue = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(read.wipe.direction, WipeDirection::Left);
+        assert_eq!(serde_json::to_value(&read).unwrap()["wipe"], v["wipe"]);
+        assert!(!read.wipe.is_default());
+    }
+
+    #[test]
     fn a_direction_is_the_shapes_own() {
         let look = WipeLook {
             direction: WipeDirection::UpLeft,
             soft: f32::NAN,
+            ..Default::default()
         };
         assert_eq!(look.direction_for(WipeShape::Line), WipeDirection::UpLeft);
         assert_eq!(look.direction_for(WipeShape::Iris), WipeDirection::Open);
@@ -299,7 +328,10 @@ mod tests {
             WipeDirection::Clockwise
         );
         assert_eq!(look.soft(), 0.0);
-        let wide = WipeLook { soft: 9.0, ..look };
+        let wide = WipeLook {
+            soft: 9.0,
+            ..look.clone()
+        };
         assert_eq!(wide.soft(), MAX_SOFT);
         let at = WipeAt::new(WipeShape::Iris, &wide, f32::NAN);
         assert_eq!((at.progress, at.direction), (1.0, WipeDirection::Open));

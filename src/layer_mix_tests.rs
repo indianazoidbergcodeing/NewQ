@@ -8,7 +8,7 @@ use crate::deep::tests::{gpu, halves, read, target_of};
 use crate::fx::VideoFx;
 use crate::gpu::{DrawGroup, DrawLayer, Geometry, Gpu, LayerTexture, Slot, corner_pin};
 use crate::show::wipes::WipeDirection;
-use crate::show::{ColorAdjust, MaskKind, WipeLook, WipeShape};
+use crate::show::{ColorAdjust, MaskKind, WipeAt, WipeLook, WipeShape};
 
 const SIZE: (u32, u32) = (64, 48);
 const EIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -693,7 +693,11 @@ fn a_resized_blended_preview_keeps_at_most_two_scratch_sizes() {
 }
 
 fn wipe(shape: WipeShape, direction: WipeDirection, soft: f32, progress: f32) -> LayerMix {
-    let look = WipeLook { direction, soft };
+    let look = WipeLook {
+        direction,
+        soft,
+        ..Default::default()
+    };
     LayerMix {
         wipe: Some(WipeAt::new(shape, &look, progress)),
         ..Default::default()
@@ -807,6 +811,7 @@ fn the_wipe_reference_is_what_each_wipe_means() {
                 &WipeLook {
                     direction,
                     soft: 0.0,
+                    ..Default::default()
                 },
                 0.5,
             ),
@@ -847,6 +852,7 @@ fn the_wipe_reference_is_what_each_wipe_means() {
         &WipeLook {
             direction: Right,
             soft: 0.3,
+            ..Default::default()
         },
         0.5,
     );
@@ -870,4 +876,96 @@ fn a_layer_is_plain_again_once_its_wipe_is_over() {
     assert_eq!(u.wipe, [2.0, 0.5, 0.1, 64.0 / 48.0]);
     assert_eq!(u.wdir[2], 1.0);
     assert_eq!(MixUniform::of(&LayerMix::default(), SIZE).wipe[0], 0.0);
+}
+
+/// A wipe and a shape mask on one layer: it shows where both let it (the
+/// shape doesn't undo the wipe).
+#[test]
+fn a_wipe_and_a_shape_mask_both_cover_the_layer() {
+    let Some(gpu) = gpu() else { return };
+    let white = solid(&gpu, [255, 255, 255, 255]);
+    // A rectangle over the whole picture, and a wipe left to right.
+    let mut mix = wipe(WipeShape::Line, WipeDirection::Right, 0.0, 0.0);
+    mix.shape = Some(MaskShape {
+        kind: MaskKind::Rectangle,
+        width: 2.0,
+        height: 2.0,
+        feather: 0.0,
+        ..Default::default()
+    });
+    let px = draw(&gpu, EIGHT, vec![layer(&white, 1.0, &mix)]);
+    assert_eq!(at(&px, 32, 24)[0], 0.0, "nothing at the wipe's start");
+    mix.wipe = wipe(WipeShape::Line, WipeDirection::Right, 0.0, 0.5).wipe;
+    let px = draw(&gpu, EIGHT, vec![layer(&white, 1.0, &mix)]);
+    assert_eq!(at(&px, 8, 24)[0], 1.0, "the left, wiped");
+    assert_eq!(at(&px, 56, 24)[0], 0.0, "the right, not yet");
+}
+
+/// What a wipe covers, wiped off by the same wipe inverted: all of it at the
+/// start; gone where the wipe has reached; and under the wipe's soft edge it
+/// stays whole until the wipe is, so an opaque picture wiping over an
+/// opaque one never lets what is under them both show (no dark band).
+#[test]
+fn what_a_wipe_covers_is_wiped_off_with_nothing_showing_through_its_edge() {
+    let Some(gpu) = gpu() else { return };
+    let red = solid(&gpu, [255, 0, 0, 255]);
+    let green = solid(&gpu, [0, 255, 0, 255]);
+    let black = solid(&gpu, [0, 0, 0, 255]);
+    for shape in [WipeShape::Line, WipeShape::Iris, WipeShape::Clock] {
+        for &direction in shape.directions() {
+            for soft in [0.0, 0.3] {
+                for progress in [0.0, 0.3, 0.7] {
+                    let on = wipe(shape, direction, soft, progress);
+                    let mut off = on.clone();
+                    off.wipe = off.wipe.map(WipeAt::inverse);
+                    let px = draw(
+                        &gpu,
+                        EIGHT,
+                        vec![
+                            layer(&black, 1.0, &PLAIN),
+                            layer(&red, 1.0, &off),
+                            layer(&green, 1.0, &on),
+                        ],
+                    );
+                    for yy in 0..SIZE.1 {
+                        for xx in 0..SIZE.0 {
+                            let p = at(&px, xx, yy);
+                            assert!(
+                                p[0] + p[1] >= 1.0 - 3.0 / 255.0,
+                                "{shape:?} {direction:?} soft {soft} at {progress}: \
+                                 ({xx}, {yy}) shows what is under both: {p:?}"
+                            );
+                        }
+                    }
+                    if progress == 0.0 {
+                        assert!(px.iter().all(|p| p[0] == 1.0), "all of it at the start");
+                    }
+                }
+            }
+        }
+    }
+    // Alone over black: gone where the wipe has reached, as the sums say.
+    let off = WipeAt::new(WipeShape::Line, &WipeLook::default(), 0.5).inverse();
+    let mix = LayerMix {
+        wipe: Some(off),
+        ..Default::default()
+    };
+    let px = draw(&gpu, EIGHT, vec![layer(&red, 1.0, &mix)]);
+    assert_eq!(at(&px, 8, 24)[0], 0.0, "wiped off on the left");
+    assert_eq!(at(&px, 56, 24)[0], 1.0, "still on the right");
+    let (worst, (x, y)) = worst_off(&px, |c| wipe_reference(&off, SIZE, c));
+    assert!(worst <= 2.5 / 255.0, "({x}, {y}) off by {worst}");
+}
+
+/// A clock wipe at the very middle of the display (where there is no
+/// angle) is a number, not NaN, in the CPU's sums as in the shader's.
+#[test]
+fn a_clock_wipe_is_defined_at_its_middle() {
+    for progress in [0.0, 0.5, 1.0] {
+        let w = WipeAt::new(WipeShape::Clock, &WipeLook::default(), progress);
+        let v = wipe_reference(&w, (64, 48), [0.5, 0.5]);
+        assert!(v.is_finite(), "{progress}: {v}");
+    }
+    let w = WipeAt::new(WipeShape::Clock, &WipeLook::default(), 0.0);
+    assert_eq!(wipe_reference(&w, (64, 48), [0.5, 0.5]), 0.0);
 }

@@ -634,12 +634,24 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   timeline's overlap) wipes over that time when the transition is a wipe. `progress` steps beside
   the opacity (`a.started && !paused`, the timeline's clock by `follow`, `levels_wait`) and is
   dropped at 1. `apply_entry`'s `Wipe` arm calls `ActiveCue::wiped_from` (`displays.rs`) on what a
-  crossfade would fade: off all its displays, its opacity held (a ramp to its own value) and its
-  sound faded over the time, `stopping`, so it goes when they end, the tick after the wipe's
-  (its ramp starts the tick the entry is applied); off some, a 1 → 1 `exit` per display there.
+  crossfade would fade: it gets `wiped_by: WipedBy` (the wiping instance, the displays `on`,
+  `whole` or some). Whole: `stopping`, its levels as they were (no ramp); `Engine::tend_wiped`
+  (each tick after the cues' loop, before the entries) puts its sound at the wipe's progress
+  (`from_db` to silence, so a held or paused wipe holds it), its opacity × the share of its
+  level the wiping cue keeps if that fades out (a crossfade or wipe over it, a fade-out, Stop with
+  a fade), and removes it when the wipe is over or the wiping cue is gone, and with it what that
+  cue itself covered (a second GO's end takes the first covered cue). The stopping-and-not-
+  ramping removal skips it; content that ends under the wipe (a film, a held still's time) is
+  followed once (`ended`) and held (`held`, last frame) till then. Some displays: those displays'
+  screens go at the end (fade with an exit Param if the wiping cue fades), sound and the others
+  untouched. `LayerRef::wipe` is its own wipe or, on `on`, the wiping cue's wipe `inverse()`
+  (taken off behind the same edge). Not done: a cue covered while its own wipe in runs shows its
+  own wipe, not the inverse of the new one.
   `LayerRef::wipe` (`WipeRun::at`) → `LayerMix::wipe` (`compositor-and-displays.md`). Tests
   (`engine/wipes_tests.rs`, text cues, the test's `dt`): each shape at its level from the start,
-  on the S-curve at ¼ and ½, the old one whole under it with its sound falling, gone on the tick
-  the wipe ends; no time cuts; a pause holds it; one display of two; a playlist group starts the
+  on the S-curve at ¼ and ½, the old one wiped off (inverse, same progress) with its sound
+  falling, gone on the tick the wipe ends; the wiper stopped (it goes), faded (it fades with it),
+  held (it holds, sound too); a second GO mid-wipe (wipe, crossfade) takes it by its end; a
+  covered film ending mid-wipe holds its last frame (real media); no time cuts; a pause holds it; one display of two; a playlist group starts the
   next early and wipes over the last. `show/wipes.rs`'s tests: serde both ways, an old file and
   the default unwritten, a newer NewQ's direction/field/kind kept, the shape's own ways.

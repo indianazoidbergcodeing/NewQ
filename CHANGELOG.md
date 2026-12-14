@@ -10,8 +10,8 @@ release page, and a release is refused if it has none.
   corner), an **Iris** (opening from the middle or closing to it) or a **Clock wipe**
   (clockwise or anticlockwise), with a *Soft edge* to blur the edge. Choose one in the Time &
   loops tab or by right-clicking the cue; the wipe takes the cue's transition time and follows
-  its fade curve. What it covers stays up underneath until the wipe ends, then stops, as with a
-  crossfade. Display computers draw the same wipe at the same time. A show with a wipe still opens
+  its fade curve. What it covers is wiped off by the same wipe and stops when it ends, as with a
+  crossfade; stop or fade out the incoming cue part way and what it covers goes with it. Display computers draw the same wipe at the same time. A show with a wipe still opens
   in NewQ 0.27.2 or later, where the cue fades in instead.
 
 ## 0.51.0

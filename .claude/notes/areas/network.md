@@ -632,7 +632,8 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   first frame), as it does a crossfade's level, not anchored to shared time: a follower is behind
   by the command's way and its own drawing of the picture (one 60 fps frame of a 2 s wipe on the
   wired sim, measured, not asserted; a slow decoder would add more). No correction path (R21).
-  What it covers goes on each one when its own wipe ends. Anchoring it (`Param::ramp_at` on the
+  What it covers is tied to the wiping cue on each computer (`WipedBy`): wiped off by its
+  wipe and gone when that ends there. Anchoring it (`Param::ramp_at` on the
   cue's time, as screens and buses do) would close that gap but needs an R21 look first: a late
   first frame would then start part way. Test: `play_tests.rs`'s `a_wipe_is_drawn_alike_on_every_
   computer_…` (two followers, real-clock pace while each draws, ends when every computer has the

@@ -819,12 +819,18 @@ restart and `adapters::look_every`.
   `fwidth(in.canvas)` taken at the top of `fs` with `least` (uniform control flow; analytic, so
   the clock's seam has no fwidth spike); `wipe_cover` = `1 - smoothstep(e - f, e, d)` with
   `f = max(soft, pixel)`, `e = progress·(1+f)`: exactly 0 at 0 and exactly 1 at 1 (byte-identical
-  to the plain draw: test). `is_plain` is false only while a wipe is under way (the engine drops
+  to the plain draw: test). Inverted (`WipeAt::inverse`, `wdir.w`: what the wipe covers):
+  `smoothstep(e - f - pixel, e - f, d)`, so it is taken off a pixel inside the soft edge's inner
+  end, where the wipe is whole: an opaque wipe over an opaque cover never shows what is under
+  both (test), and an alpha/letterboxed incoming picture shows nothing old behind its edge. The
+  wipe multiplies with the shape and picture masks. The clock's very middle is twelve o'clock
+  (`atan2(0, 0)` guarded). `is_plain` is false only while a wipe is under way (the engine drops
   it at 1), so the layer is plain again after; `MixShot` carries the `WipeAt`, so a still being
   wiped is a new picture each frame; `show_mixes` counts a cue whose transition is a wipe (warmed
   ahead); `Mixed::of` gives no wipe to a card (`carded`); previews with a wiping layer take the
   paced route as any mixed layer (`OutputPreview::mixes`). `wipe_reference` is the CPU's sum.
   Tests (`layer_mix_tests.rs`, lavapipe): every shape × way × hard/soft × five points along,
   every pixel within 2.5/255 of the reference at 8 and 16 bits; nothing at 0 and the plain
-  picture at 1, byte for byte; what each wipe means (halves, corners, a round iris on 16:9, a
+  picture at 1, byte for byte; a wipe with a shape mask; the inverse over another (no band, all at
+  0, the sums alone); the clock's middle; what each wipe means (halves, corners, a round iris on 16:9, a
   soft ramp); plain again without one. The naga HLSL/MSL test covers the new WGSL.

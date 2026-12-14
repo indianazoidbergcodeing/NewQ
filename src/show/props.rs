@@ -293,7 +293,7 @@ fn paste_group(
             };
             if visual(from_ty) && visual(to_ty) {
                 b.transition = a.transition;
-                b.wipe = a.wipe;
+                b.wipe = a.wipe.clone();
             }
             b.fade_in = a.fade_in;
             b.fade_out = a.fade_out;
