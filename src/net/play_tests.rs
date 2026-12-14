@@ -3183,6 +3183,8 @@ fn a_backup_cut_off_and_then_stalled_still_holds_back() {
     w.run(50.0);
     assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
     assert_eq!(w.leaders(), vec![0]);
+}
+
 #[test]
 fn a_followers_played_marks_go_with_another_show_and_stay_through_edits() {
     // The primary names its show; an older one names none (0, unwritten).
