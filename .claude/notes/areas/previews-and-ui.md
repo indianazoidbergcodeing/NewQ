@@ -532,3 +532,32 @@ mixer's load, `media-and-streams.md`'s area).
   `direction_for`; a newer NewQ's way is written over only when another is picked) and *Soft
   edge* (`percent`, 0..50 %). The cue list's fade column shows `short_label` ("Wipe", "Iris",
   "Clock") with the time. No icons for the transitions yet.
+
+## The Overrides (`src/ui/overrides.rs`; Dec 2026)
+
+  `dock::Pane::Overrides` ("Overrides", companion the Preview; `settings::OVERRIDES_ITEM`).
+  Layout file: it is a pane no NewQ before 0.52 knows (`newest_pane`; 0.25–0.51 give up on the
+  file at an unknown pane in `panes`/`more_popouts`), so `LayoutFile` writes three tiers: `dock`/
+  `popouts` (0.24), `panes`/`more_popouts` (0.25–0.51, no Overrides), `all_panes`/`newer_popouts`
+  (everything, only when they differ); read newest first. Test `dock.rs`
+  `the_overrides_pane_is_kept_from_where_an_older_newq_reads`. Classic: a pane (`pane_ui`, the
+  Window menu's ticks from `Pane::ALL`). New interface: `modern::overrides_in_operator` (open and
+  not popped out) draws it as a right panel of the Operator view; the Window menu's tick
+  (`Action::ToggleOverrides`, which also goes to Operator) and Pop out / Into the Operator view.
+  Key **Ctrl+Shift+O** (`keyboard`, before Ctrl+O). `panel`: SOUND (all, then each audio output)
+  and PICTURE (all, then each display), a row each (`strip`: name cut by `one_line`, a slider
+  filling the row, the value in `theme::WARNING` when away, Mute/Black filled `theme::STOP` when
+  on, ↺); a double-click on the slider (read from the pointer too: a slider takes the press as a
+  drag) resets. `Action::SetMaster`/`ResetMaster` are not in `edits_the_show` (Show mode, no
+  undo step, the show untouched). Greyed on a follower (`network::locked`) and under
+  `test_locked`. Controls noted by `overrides::control` through `audio_buses::note_control`.
+  Status bar: `overrides::chip` is pushed first, `kept` and `noted("overrides_warning")`, so
+  `plan_chips` always draws it; Error for a mute or black, else Warning; by the settings, not
+  the glide. The picture: `app.rs` puts `master_cover` (the app's one black texture,
+  `App::black`, dropped by `forget_pictures`) at `1 - display_master` on top of each display's
+  layers before the 3D stage's pictures, streams, MPCDI content and previews take them; cards,
+  line-up crosses and alignment are added later and stay bright. `playing` includes
+  `masters_moving`. Tests: `ui/overrides_tests.rs` (both interfaces by mouse at 1280×760:
+  Ctrl+Shift+O, Black, ↺, a fader dragged, a double-click, Mute in Show mode, the show and
+  undo untouched; a follower greyed; the warning drawn at 420 px with four messages up; OSC by
+  place and name through `run_remote`), `ui::keys` (README table).

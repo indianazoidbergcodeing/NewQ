@@ -208,3 +208,17 @@ is a piece of a longer entry that covered several areas.
   (no `hasPlayed`/`hasFired` in its dictionary), so none is answered. Test
   `qlab/tests.rs::a_cues_flag_is_read_and_set_as_qlab_5_does_and_told_to_who_asks`,
   `a_flag_from_outside_is_a_step_of_its_own_beside_the_operators_edit`.
+
+- Override masters (Dec 2026): OSC `/newq/master/sound|picture[/mute|black|reset]` and
+  `/newq/master/output|display/<n>[/…]` (`remote::master_command`; no verb: the level from the
+  argument; `mute`/`black` 1 or 0, none turns it over; `/mute` only for sound, `/black` only for
+  picture) → `Command::Master { which: MasterRef, does: MasterDo }` → `ui::run_remote` →
+  `overrides::remote` (`masters::find`: place from 1, else name, any case, `_` a space; a
+  follower refuses). `qlab::ask` falls through to it. MIDI: `MidiFader::master` (`sound`,
+  `picture`, `output/<name>`, `display/<name>`; `MasterRef::parse`/`text`; serde default,
+  unwritten when empty: an older NewQ reads a fader with no cue, which moves nothing) is handled
+  in `outside::midi_cc` before the blank-cue skip: `value_at` (the fader's target set to Level or
+  Opacity by the MIDI page's *Moves* combo) to `Engine::set_master`; a master the show lacks is
+  said once (`Said::missing`). Tests: `ui/overrides_tests.rs`
+  `osc_moves_each_master_by_place_or_name`, `outside/tests.rs`
+  `a_midi_fader_can_move_an_override_master_and_never_the_show`. Not tried with a real controller.

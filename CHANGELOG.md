@@ -13,6 +13,14 @@ release page, and a release is refused if it has none.
   its fade curve. What it covers is wiped off by the same wipe and stops when it ends, as with a
   crossfade; stop or fade out the incoming cue part way and what it covers goes with it. Display computers draw the same wipe at the same time. A show with a wipe still opens
   in NewQ 0.27.2 or later, where the cue fades in instead.
+- **Overrides: master faders.** *Window ▸ Overrides* (Ctrl+Shift+O) gives you a fader for all the
+  sound and one for each audio output, with a Mute on each, and a fader for all the picture and
+  one for each display, with a Black on each: grab them during the show to pull the sound down or
+  take a projector to black, on top of every cue, without changing a single cue. Changes glide over
+  a quarter of a second, a double-click (or ↺) puts a fader back, and while any is not at normal
+  the status bar says so in a chip that stays put. They are not saved: every show opens with them
+  at normal. On a show network the primary's masters apply on every computer. OSC
+  (`/newq/master/sound`, `/newq/master/display/2/black`…) and MIDI faders can move them too.
 
 ## 0.51.0
 

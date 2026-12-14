@@ -119,6 +119,31 @@ stays on the computer until you send it yourself.
   pause, the cart, hotkeys, OSC, MIDI and the web remote work as always. Leaving
   show mode asks first. The mode is remembered for this computer, so a restart
   in the middle of a show comes back in show mode; it isn't saved in the show.
+- **Overrides: master faders for the whole show.** *Window ▸ Overrides* (or **Ctrl+Shift+O**,
+  Cmd+Shift+O on a Mac) opens a fader for all the sound and one for each audio output (in dB,
+  from silence to +10 dB, each with **Mute**), and a fader for all the picture and one for each
+  display (its brightness, each with **Black** to take that display to black). They work on top
+  of every cue, as WATCHOUT's and disguise's masters and QLab's overrides do: a cue's own levels,
+  fades and the show are never changed, nothing is marked unsaved and there is nothing to undo,
+  and they work in Show mode. Every change glides there over a quarter of a second, so nothing
+  jumps; double-click a fader, or press its **↺**, to put it back to normal. **While any of them
+  is not at normal, the status bar says so** in a chip that is always shown ("Overrides: Sound
+  -12.0 dB"; red for a mute or black), so the sound pulled down at the interval is never
+  forgotten. In the classic interface the Overrides is a pane like the others (dock it, or pop
+  it out into a window of its own); in the new interface it runs down the right of the
+  Operator view, or in a window of its own. They are kept for the run, not saved with the show:
+  **a show opened (or a new one) starts with every master at normal**, so a level set for one
+  evening never comes back the next; where the panel is in the window is kept with the layout.
+  A display's master darkens its whole picture as one (what is under a picture never shows
+  through), what its stream sends and the 3D stage's screens showing it too; a sub display
+  takes its own master and that of the display it is part of. A line-up's crosses, camera
+  alignment's patterns and a display computer's card are never darkened. The sound masters
+  multiply each cue's sound on its audio output (a cue on a bus by the bus's output), before
+  the output's EQ, delay and limiter; LTC timecode and an audition are never touched. On a show
+  network the primary's masters apply on every computer, each display computer to its own
+  displays and each audio output where it plays; each computer glides by its own clock, a
+  computer that joins late has them too, and a display computer's faders show the primary's,
+  greyed. OSC `/newq/master/…` and MIDI faders move them too (see Remote control).
 - **Audition: preview a cue while the show plays or the house is in.** Right-click a
   cue ▸ *Audition*, press the 🎧 *Audition* button in its inspector, or press
   **Ctrl+Shift+A** (Cmd+Shift+A on a Mac) to play the selected cue on this computer alone:
@@ -1825,6 +1850,18 @@ stays on the computer until you send it yourself.
     Learn listens only while the MIDI settings are open, on this show and not in
     Show mode. (Tried with the parser and a simulated engine, not a real MIDI
     controller.)
+  - *Overrides over OSC* (the masters, *Window ▸ Overrides*): `/newq/master/sound <dB>`,
+    `/newq/master/picture <0 to 1>`, `/newq/master/output/<n> <dB>` and
+    `/newq/master/display/<n> <0 to 1>` set a master's level, where `<n>` is the audio
+    output's or display's place in the show's list from 1, or its name (any case, `_` for a
+    space). Add `/mute` (sound) or `/black` (picture) with 1 or 0 to switch it on or off, or
+    with no argument to turn it over, and `/reset` to put it back to normal:
+    `/newq/master/display/2/black 1`, `/newq/master/output/Front_fills/mute`,
+    `/newq/master/sound/reset`. A level past the fader's ends is kept at them. Like every
+    move of a master it is never an edit of the show, and works in Show mode. A MIDI fader
+    moves a master too: in *Settings ▸ MIDI ▸ Faders* choose the master in place of *Cue*
+    (its range is then dB for sound, 0 to 1 for a picture's brightness). An older NewQ
+    opening the show reads such a fader as one with no cue, which moves nothing.
   - *Timelines over OSC*: `/timeline/<timeline>/…`, where the timeline is a
     timeline list's name (case doesn't count, and `_` stands for a space), a
     timeline group's cue number, or a reference that can't be mistaken:

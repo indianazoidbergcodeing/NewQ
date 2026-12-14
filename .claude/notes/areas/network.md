@@ -639,3 +639,17 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   computer_…` (two followers, real-clock pace while each draws, ends when every computer has the
   new picture plain and the old gone: every one drew it, never back or a jump, never uncovered
   early, nothing put right).
+
+- Override masters (Dec 2026, `crate::masters`): a primary's masters reach its followers as
+  `Msg::PlayMasters(MastersBeat { epoch, time, masters })` (an older NewQ: `Unknown`), from
+  `Leader::masters` when `Engine::masters_mark` changed, at most `OUTSIDE_EVERY` apart, and in
+  every heartbeat (`PlayState::masters`, `lenient_vec`, unwritten while all are normal: an empty
+  list puts a follower's back). `Follower::note_masters` keeps the newest by the primary's time
+  (never one older than the last taken: `masters_at`; `new_epoch` forgets both); `take_masters`
+  runs first in `step`, before the clock and the show hash: **not held for show sync or the
+  commands** (a blackout must not wait). Each computer glides by its own clock over `RAMP`
+  (R21); nothing is judged or corrected. A follower's `set_master` is refused; a backup that
+  takes control keeps what it had. Test: `play_tests.rs`
+  `a_master_moved_on_the_primary_glides_alike_on_every_computer` (World: three computers, no jump,
+  each `RAMP` long, a display computer at most 50 ms behind, a restarted computer from the
+  heartbeat, back, the show unchanged). Only simulated (World, loopback-free): no two real computers.

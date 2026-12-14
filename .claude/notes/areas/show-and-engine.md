@@ -676,3 +676,31 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   display takes it with it; no time cuts; a pause holds it; one display of two; a playlist group starts the
   next early and wipes over the last. `show/wipes.rs`'s tests: serde both ways, an old file and
   the default unwritten, a newer NewQ's direction/field/kind kept, the shape's own ways.
+
+## Override masters (`src/masters.rs`, `src/engine/masters.rs`; Dec 2026)
+
+  **Per run, never the show's** (the owner left it to the agent; the brief leaned this way): a
+  show opened or a new one (`ui::load_into` → `Engine::masters_reset`) starts every master at
+  normal, so a level pulled down one evening is never saved into the next; `show_opened` (also
+  called by Test Mode's end) does not reset them. Pure model `masters.rs`: `Master` (Sound,
+  Picture, `Output(AudioOutputId)`, `Display(OutputId)`), `Fader { level, off }` (dB from
+  `LEAST_DB` = `MIN_DB` to `MOST_DB` +10 for sound, 0..1 brightness for picture; `off` = mute or
+  black), `Masters` (entries only while away from normal or gliding; `set`/`reset`/`clear`,
+  `tick(show, dt)` lets go of a display's or output's master the show lost, `moving`, `now`,
+  `sound_gain(output)`, `picture_level(display, source)` (a sub display takes its source's too),
+  `away()` by the setting (the warning), `mark` (bumped per change), `follow(list)` (a follower:
+  listed set, the rest reset)), `MasterNow` (the wire form), `find(show, &remote::MasterRef)`
+  (place from 1 or name, any case, `_` for a space), `warning(show, away, panel_pointer)`. Every
+  change glides linearly in the multiplier (gain or brightness) from where it is over `RAMP`
+  (0.25 s), on each computer by its own clock. Engine: `masters.tick(show, dt)` first in `tick`
+  (real dt: a paused show's masters move); `sound_masters` (per instance, empty while no sound
+  master is away or gliding; a voice on a bus by `Voice::bus`'s output, else the cue's, else
+  `AudioOut::first_output`) multiplies the per-tick `set_gain`, and `master_gain` the first gain
+  of a voice made (`prepare_*`, `engine/live.rs`), so a cue started under a muted master is
+  silent from its first buffer. API: `master`, `set_master`/`reset_master` (refused on a
+  follower), `masters_follow`, `masters_now`/`masters_away`/`masters_mark`, `masters_moving`
+  (the app's `playing`), `display_master(id, source)` (the app's cover). Not the audition's
+  engine (its masters stay normal) nor an LTC voice. Tests: `masters_tests.rs` (pure),
+  `engine/masters_tests.rs` (real tone on `ManualMix`: -20 dB, mute, back, a cue started muted,
+  paused glides, follower refusal, the heartbeat), `app.rs`
+  `a_displays_master_dims_its_whole_picture_as_one` (lavapipe).
