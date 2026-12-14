@@ -151,3 +151,28 @@ fn the_heartbeat_carries_the_masters_and_is_as_before_without_them() {
         serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert_eq!(back, s);
 }
+
+/// The usual order in a show: the next cue is got ready at normal, the
+/// operator mutes, then GO. Its first buffers are silent all the same.
+#[test]
+fn a_cue_got_ready_before_the_mute_is_silent_from_its_first_buffer() {
+    let Some((show, mut e, mut card, id)) = tone() else {
+        return;
+    };
+    e.load_ahead(&show, id);
+    let began = std::time::Instant::now();
+    while e.prepared.is_empty() {
+        assert!(began.elapsed().as_secs() < 30, "never got ready");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        e.tick(&show, 0.0);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    e.set_master(Master::Sound, None, Some(true));
+    for _ in 0..40 {
+        e.tick(&show, 0.01);
+    }
+    e.fire(&show, id);
+    e.tick(&show, 0.0);
+    let p = peaks(&show, &mut e, &mut card, 20);
+    assert!(p.iter().all(|p| *p < 1e-4), "{p:?}");
+}

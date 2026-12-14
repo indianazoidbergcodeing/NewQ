@@ -172,6 +172,10 @@ struct VoiceShared {
     live: AtomicBool,
     /// Let go of everything queued, at the next buffer.
     flush: AtomicBool,
+    /// It has mixed a buffer of its sound: the first starts at the gain the
+    /// engine set by then (not the one it was made with, ahead of GO: a
+    /// master muted between the two must not be heard for a buffer).
+    sounded: AtomicBool,
 }
 
 struct MixVoice {
@@ -3203,8 +3207,12 @@ fn mix_voice(v: &mut MixVoice, mix: &mut [f32], frames: usize, channels: usize) 
     if let Some((chain, shared)) = &mut v.fx {
         chain.sync(shared);
     }
-    // Ramp gain linearly across the buffer to avoid zipper noise.
+    // Ramp gain linearly across the buffer to avoid zipper noise; the first
+    // buffer of its sound is at the gain set by then.
     let target = f32::from_bits(sh.gain_bits.load(Ordering::Relaxed));
+    if !sh.sounded.swap(true, Ordering::Relaxed) {
+        v.gain = target;
+    }
     let step = (target - v.gain) / n as f32;
     // Placed in the room: each channel's gain goes on from where it was to
     // its target across the buffer (a first buffer starts at the target).
@@ -3676,7 +3684,16 @@ mod tests {
 
     #[test]
     fn gain_applies_and_ramps_across_the_buffer() {
+        // Its first buffer is at the gain set by then, whatever it was made
+        // with (a master muted after the cue was got ready).
+        let mut first = voice(&[1.0, 1.0, 1.0, 1.0], 0);
+        first.gain = 0.0;
+        let mut mix = vec![0.0; 4];
+        mix_voice(&mut first, &mut mix, 2, 2);
+        assert_eq!(mix, [1.0, 1.0, 1.0, 1.0]);
+        // Sounding, a change ramps.
         let mut v = voice(&[1.0, 1.0, 1.0, 1.0], 0);
+        v.shared.sounded.store(true, Ordering::Relaxed);
         v.gain = 0.0;
         let mut mix = vec![0.0; 4];
         mix_voice(&mut v, &mut mix, 2, 2);

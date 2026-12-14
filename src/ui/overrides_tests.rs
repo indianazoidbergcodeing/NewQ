@@ -224,13 +224,22 @@ fn the_masters_are_moved_by_mouse_in_both_interfaces_and_the_show_is_untouched()
     }
 }
 
-/// A display computer shows the primary's masters, greyed: a click moves
-/// nothing.
+/// A computer following a primary (a backup's window) opens the Overrides by
+/// its key and sees the primary's masters, greyed: a click moves nothing.
 #[test]
 fn on_a_follower_the_faders_are_the_primarys_and_greyed() {
+    use crate::net::node::{NetworkId, NodeId, Role};
     let mut show = a_show();
     let main = show.outputs[0].id;
-    let (mut w, mut st) = opened(false, &mut show);
+    let mut st = UiState::default();
+    let mut v = (*st.net).clone();
+    v.me.on = true;
+    v.me.network = Some(NetworkId(7));
+    v.me.role = Role::Backup;
+    v.me.primary = Some(NodeId(0x200));
+    st.net = std::sync::Arc::new(v);
+    assert!(super::super::network::locked(&st));
+    let mut w = Win::new();
     w.e.net_set_mode(crate::engine::NetMode::Follower);
     w.e.masters_follow(&[crate::masters::MasterNow {
         master: Master::Picture,
@@ -240,10 +249,16 @@ fn on_a_follower_the_faders_are_the_primarys_and_greyed() {
         },
     }]);
     w.settle(&mut show, &mut st);
+    w.key(&mut show, &mut st, Key::O, ctrl_shift());
+    assert!(
+        st.layout.is_open(Pane::Overrides),
+        "it opens on a follower too"
+    );
     w.press(&mut show, &mut st, &name_of(Master::Display(main), "Black"));
+    w.press(&mut show, &mut st, &name_of(Master::Picture, "reset"));
     assert!(!w.e.master(Master::Display(main)).off);
     assert_eq!(w.e.master(Master::Picture).level, 0.5);
-    // The warning is there on the display computer too.
+    // The warning is there on the follower too.
     assert!(
         w.chips()
             .iter()

@@ -56,12 +56,12 @@ One line per area: the files, and the area file to read before working there.
 
 | Area | Code | Read |
 |---|---|---|
-| Show and engine | `show.rs`, `engine.rs`, `speed.rs`, `fx.rs`, `live_text.rs`, `shape.rs`, layers, groups (`text.rs`'s line is in `remote.md`) | `areas/show-and-engine.md` |
+| Show and engine | `show.rs`, `engine.rs`, `masters.rs` (override masters), `speed.rs`, `fx.rs`, `live_text.rs`, `shape.rs`, layers, groups (`text.rs`'s line is in `remote.md`) | `areas/show-and-engine.md` |
 | Show network | `net/` (clock, store, media, hub, play, paths), `app/play.rs`, `engine/net.rs`, `engine/cards.rs`, `autostart.rs`, `bin/newq-display.rs`, `ui/network.rs`, `ui/net_media.rs` | `areas/network.md` |
 | Timelines | `timeline/`, `engine/timeline.rs`, `engine/displays.rs`, `ui/timeline.rs`, `ui/timeline/` | `areas/timeline.md` |
 | 3D stage | `stage3d/` (projectors, light, samples), `stage_render.rs`, `stage_live.rs`, `stage_counts.rs`, `render3d/`, `ui/stage_*.rs` | `areas/stage3d.md` |
 | Test Mode | `testmode/` (with `selftest.rs`), `net/measure*.rs`, `stats.rs`, `soak.rs` (Test Mode's network load, `net/load.rs`, is in `network.md`) | `areas/testmode.md` |
-| Previews and UI | `app.rs`, `ui.rs`, `ui/` (menus, keys, settings, modern, preview), `dock.rs`, `preview_pace.rs`, `multiview.rs`, `history.rs`, `export.rs` | `areas/previews-and-ui.md` |
+| Previews and UI | `app.rs`, `ui.rs`, `ui/` (menus, keys, settings, modern, preview, overrides), `dock.rs`, `preview_pace.rs`, `multiview.rs`, `history.rs`, `export.rs` | `areas/previews-and-ui.md` |
 | Compositor and displays | `gpu.rs`, `render.rs`, `deep.rs`, `upload.rs`, `adapters.rs`, `mesh.rs`, `blend.rs`, `pattern.rs`, `color.rs`, `monitor.rs`, display slots | `areas/compositor-and-displays.md` |
 | Media and streams | `media/` (ffmpeg, video, audio, hap, camera, waveform), `ndi.rs`, `pdf.rs`, `pptx.rs`, `slides_export.rs`, `stream.rs`, `mediamtx.rs`, `streamlink.rs`, `relink.rs`, `recovery.rs` | `areas/media-and-streams.md` |
 | Remote control | `remote.rs`, `feedback.rs`, `timecode.rs`, `ltc.rs`, `output.rs`, `projector.rs` (PJLink), `clock.rs`, `web.rs`, `web_page.html`, `clicker.rs`, `qlab.rs` and `qlab/` (QLab-compatible two-way OSC), `outside.rs` (cue values from outside, MIDI faders) | `areas/remote.md` |

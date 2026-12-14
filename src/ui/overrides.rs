@@ -58,6 +58,7 @@ pub(super) fn chip(show: &Show, engine: &Engine) -> Option<StatusChip> {
     let (short, full) = crate::masters::warning(show, &away, &settings::OVERRIDES_ITEM.path())?;
     let black = away
         .iter()
+        .filter(|n| n.master.in_show(show))
         .any(|n| n.fader.off || (!n.master.is_sound() && n.fader.level <= 0.0));
     let level = if black {
         theme::Level::Error

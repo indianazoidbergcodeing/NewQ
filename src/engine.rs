@@ -5216,7 +5216,7 @@ impl Engine {
         self.enter();
         // The masters glide on by the time that passed, paused or not
         // (`engine/masters.rs`), before the voices are given their gains.
-        self.masters.tick(show, dt);
+        self.masters.tick(dt);
         // The mixer knows the show's buses before this tick gets anything ready.
         self.sync_mixing(show);
         // Slices put right as a show network's primary's that couldn't start

@@ -652,4 +652,6 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   takes control keeps what it had. Test: `play_tests.rs`
   `a_master_moved_on_the_primary_glides_alike_on_every_computer` (World: three computers, no jump,
   each `RAMP` long, a display computer at most 50 ms behind, a restarted computer from the
-  heartbeat, back, the show unchanged). Only simulated (World, loopback-free): no two real computers.
+  heartbeat, back, the show unchanged); `hub_tests.rs` `the_primarys_masters_reach_its_display_computer`
+  (real sessions on loopback; the hub forwards it through its later-stage arm; a later kind of
+  master left out). No two real computers.

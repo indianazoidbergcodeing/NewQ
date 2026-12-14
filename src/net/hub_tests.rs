@@ -2684,3 +2684,52 @@ fn a_backup_that_stalled_takes_the_stall_off_the_silence_once() {
     }
     assert_eq!(quiet(&s, t), Duration::from_millis(100 + 8 * 1500));
 }
+
+/// The primary's masters (`Msg::PlayMasters`) reach its display computer as
+/// a message for the app, over the real sessions; one with a kind of master
+/// a later NewQ adds keeps the rest, and a later NewQ's message kind is
+/// passed by with the session up.
+#[test]
+fn the_primarys_masters_reach_its_display_computer() {
+    use crate::masters::{Fader, Master, MasterNow};
+    use crate::net::play::MastersBeat;
+    let mut rig = Rig::new();
+    let (p, d) = primary_and_display(&mut rig);
+    let pid = id_of(&p);
+    let _ = (d.take_events(), p.take_events());
+    let beat = MastersBeat {
+        epoch: 4,
+        time: 9.5,
+        masters: vec![MasterNow {
+            master: Master::Picture,
+            fader: Fader {
+                level: 0.0,
+                off: true,
+            },
+        }],
+    };
+    let json = serde_json::to_string(&Msg::PlayMasters(Box::new(beat.clone()))).unwrap();
+    let later = json.replacen(
+        r#""masters":["#,
+        r#""masters":[{"master":{"Lights":2},"level":1.0},"#,
+        1,
+    );
+    assert!(later.contains("Lights"), "{later}");
+    p.broadcast_json(&later);
+    let began = Instant::now();
+    let got = loop {
+        let found = d.take_events().into_iter().find_map(|ev| match ev {
+            NetEvent::Message {
+                from,
+                msg: Msg::PlayMasters(b),
+            } if from == pid => Some(b),
+            _ => None,
+        });
+        if let Some(b) = found {
+            break b;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(*got, beat);
+}

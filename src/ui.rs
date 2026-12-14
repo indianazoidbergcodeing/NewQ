@@ -1606,6 +1606,9 @@ pub fn draw(ui: &mut Ui, show: &mut Show, engine: &mut Engine, st: &mut UiState)
             if fresh_key(i, egui::Modifiers::NONE, Key::Escape) {
                 actions.push(Action::AuditionStopAll);
             }
+            if fresh_key(i, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::O) {
+                actions.push(Action::ToggleOverrides);
+            }
         });
     }
     timeline::next_pass(st);
@@ -1713,7 +1716,11 @@ pub fn draw(ui: &mut Ui, show: &mut Show, engine: &mut Engine, st: &mut UiState)
             .into_iter()
             .filter_map(|a| match a {
                 Action::Panic => Some(Action::AuditionStopAll),
-                a if matches!(a, Action::Net(_)) || a.is_audition() => Some(a),
+                // The Overrides may be looked at (the primary's masters,
+                // greyed): only shown or hidden here, never moved.
+                a if matches!(a, Action::Net(_) | Action::ToggleOverrides) || a.is_audition() => {
+                    Some(a)
+                }
                 _ => None,
             })
             .collect();

@@ -548,16 +548,21 @@ mixer's load, `media-and-streams.md`'s area).
   and PICTURE (all, then each display), a row each (`strip`: name cut by `one_line`, a slider
   filling the row, the value in `theme::WARNING` when away, Mute/Black filled `theme::STOP` when
   on, ↺); a double-click on the slider (read from the pointer too: a slider takes the press as a
-  drag) resets. `Action::SetMaster`/`ResetMaster` are not in `edits_the_show` (Show mode, no
+  drag) resets; the faders keep to `FADER_MOST` (the Operator view's panel sizes itself to its
+  contents). `Action::SetMaster`/`ResetMaster` are not in `edits_the_show` (Show mode, no
   undo step, the show untouched). Greyed on a follower (`network::locked`) and under
-  `test_locked`. Controls noted by `overrides::control` through `audio_buses::note_control`.
+  `test_locked`; a locked follower lets `ToggleOverrides` (and its Ctrl+Shift+O) through, so a
+  backup sees the primary's masters. The MIDI page's *Moves* combo (`settings::fader_masters`)
+  clears a fader's cue number when a master is chosen. Controls noted by `overrides::control` through `audio_buses::note_control`.
   Status bar: `overrides::chip` is pushed first, `kept` and `noted("overrides_warning")`, so
   `plan_chips` always draws it; Error for a mute or black, else Warning; by the settings, not
   the glide. The picture: `app.rs` puts `master_cover` (the app's one black texture,
   `App::black`, dropped by `forget_pictures`) at `1 - display_master` on top of each display's
   layers before the 3D stage's pictures, streams, MPCDI content and previews take them; cards,
-  line-up crosses and alignment are added later and stay bright. `playing` includes
+  line-up crosses and alignment are added later and stay bright. Pixel-tested on the plain
+  composite only (lavapipe); a mapped projector's and an MPCDI display's cover is by the code
+  path (their frames are drawn into textures the list shows), not pixel-tested. `playing` includes
   `masters_moving`. Tests: `ui/overrides_tests.rs` (both interfaces by mouse at 1280×760:
   Ctrl+Shift+O, Black, ↺, a fader dragged, a double-click, Mute in Show mode, the show and
-  undo untouched; a follower greyed; the warning drawn at 420 px with four messages up; OSC by
+  undo untouched; a locked backup opens it by key and its clicks move nothing; the warning drawn at 420 px with four messages up; OSC by
   place and name through `run_remote`), `ui::keys` (README table).

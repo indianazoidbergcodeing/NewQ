@@ -27,11 +27,11 @@ fn show_with(displays: &[u64], outputs: &[u64]) -> Show {
 }
 
 /// Ticks of `dt` until `secs` have passed, the multiplier after each.
-fn run(m: &mut Masters, show: &Show, which: Master, secs: f64, dt: f64) -> Vec<f32> {
+fn run(m: &mut Masters, which: Master, secs: f64, dt: f64) -> Vec<f32> {
     let mut v = Vec::new();
     let mut t = 0.0;
     while t < secs - 1e-9 {
-        m.tick(show, dt);
+        m.tick(dt);
         t += dt;
         v.push(m.now(which));
     }
@@ -40,7 +40,6 @@ fn run(m: &mut Masters, show: &Show, which: Master, secs: f64, dt: f64) -> Vec<f
 
 #[test]
 fn a_change_glides_there_over_the_ramp_and_never_jumps() {
-    let show = show_with(&[1], &[1]);
     let mut m = Masters::default();
     assert_eq!(m.now(Master::Picture), 1.0);
     assert!(m.set(Master::Picture, Some(0.0), None));
@@ -48,7 +47,7 @@ fn a_change_glides_there_over_the_ramp_and_never_jumps() {
     assert_eq!(m.fader(Master::Picture).level, 0.0);
     assert_eq!(m.now(Master::Picture), 1.0);
     let dt = 1.0 / 100.0;
-    let steps = run(&mut m, &show, Master::Picture, RAMP + 0.05, dt);
+    let steps = run(&mut m, Master::Picture, RAMP + 0.05, dt);
     let mut last = 1.0;
     for v in &steps {
         // A straight glide: each tick at most its share of the way.
@@ -60,65 +59,62 @@ fn a_change_glides_there_over_the_ramp_and_never_jumps() {
     // Half way through, half way there.
     let mut h = Masters::default();
     h.set(Master::Picture, Some(0.0), None);
-    h.tick(&show, RAMP / 2.0);
+    h.tick(RAMP / 2.0);
     assert!((h.now(Master::Picture) - 0.5).abs() < 1e-4);
     assert!(h.moving());
 }
 
 #[test]
 fn a_change_mid_glide_sets_off_from_where_it_is() {
-    let show = show_with(&[1], &[]);
     let mut m = Masters::default();
     m.set(Master::Display(OutputId(1)), Some(0.0), None);
-    m.tick(&show, RAMP / 2.0);
+    m.tick(RAMP / 2.0);
     let mid = m.now(Master::Display(OutputId(1)));
     m.set(Master::Display(OutputId(1)), Some(1.0), None);
     assert_eq!(m.now(Master::Display(OutputId(1))), mid);
-    m.tick(&show, RAMP / 2.0);
+    m.tick(RAMP / 2.0);
     let v = m.now(Master::Display(OutputId(1)));
     assert!(v > mid && v < 1.0, "{mid} -> {v}");
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     assert_eq!(m.now(Master::Display(OutputId(1))), 1.0);
     // At normal and still: let go, and nothing more moves.
-    m.tick(&show, 0.01);
+    m.tick(0.01);
     assert!(!m.moving());
     assert!(m.away().is_empty());
 }
 
 #[test]
 fn sound_masters_multiply_in_gain_and_mute_glides_to_silence() {
-    let show = show_with(&[], &[1, 2]);
     let mut m = Masters::default();
     m.set(Master::Sound, Some(-6.0), None);
     m.set(Master::Output(AudioOutputId(2)), None, Some(true));
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     let half = db_to_gain(-6.0);
     assert!((m.sound_gain(Some(AudioOutputId(1))) - half).abs() < 1e-5);
     assert!((m.sound_gain(None) - half).abs() < 1e-5);
     assert_eq!(m.sound_gain(Some(AudioOutputId(2))), 0.0);
     // Unmuted, it comes back to where its level is.
     m.set(Master::Output(AudioOutputId(2)), None, Some(false));
-    m.tick(&show, RAMP / 2.0);
+    m.tick(RAMP / 2.0);
     let g = m.sound_gain(Some(AudioOutputId(2)));
     assert!(g > 0.0 && g < half, "{g}");
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     assert!((m.sound_gain(Some(AudioOutputId(2))) - half).abs() < 1e-5);
 }
 
 #[test]
 fn a_displays_brightness_takes_the_picture_master_and_its_pictures_own() {
-    let show = show_with(&[1, 2], &[]);
     let (main, part) = (OutputId(1), OutputId(2));
     let mut m = Masters::default();
     m.set(Master::Picture, Some(0.5), None);
     m.set(Master::Display(main), Some(0.5), None);
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     assert!((m.picture_level(main, main) - 0.25).abs() < 1e-6);
     // A sub display of Main: dimmed with it.
     assert!((m.picture_level(part, main) - 0.25).abs() < 1e-6);
     // Black wins whatever the level.
     m.set(Master::Display(part), None, Some(true));
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     assert_eq!(m.picture_level(part, main), 0.0);
     assert!((m.picture_level(main, main) - 0.25).abs() < 1e-6);
 }
@@ -141,19 +137,20 @@ fn levels_are_kept_within_their_limits_and_nan_changes_nothing() {
 }
 
 #[test]
-fn a_display_or_output_gone_from_the_show_lets_its_master_go() {
+fn a_display_or_output_not_in_the_show_is_kept_and_not_warned_of() {
+    // (Test Mode's show stands in for the user's for a while: the user's
+    // display's black is there again when it ends.)
     let mut m = Masters::default();
     m.set(Master::Display(OutputId(9)), Some(0.2), None);
     m.set(Master::Output(AudioOutputId(9)), None, Some(true));
-    let mark = m.mark();
-    m.tick(&show_with(&[1], &[1]), 0.01);
-    assert!(m.away().is_empty());
-    assert!(m.mark() > mark, "the followers are told");
+    m.tick(0.01);
+    assert_eq!(m.away().len(), 2);
+    assert_eq!(warning(&show_with(&[1], &[1]), &m.away(), "x"), None);
+    assert!(warning(&show_with(&[9], &[1]), &m.away(), "x").is_some());
 }
 
 #[test]
 fn following_a_primary_sets_what_it_lists_and_puts_back_the_rest() {
-    let show = show_with(&[1], &[1]);
     let mut m = Masters::default();
     m.set(Master::Picture, Some(0.3), None);
     m.set(Master::Sound, None, Some(true));
@@ -167,7 +164,7 @@ fn following_a_primary_sets_what_it_lists_and_puts_back_the_rest() {
     assert_eq!(m.fader(Master::Picture), Master::Picture.normal());
     assert_eq!(m.fader(Master::Sound), Master::Sound.normal());
     assert!(m.fader(Master::Display(OutputId(1))).off);
-    m.tick(&show, RAMP);
+    m.tick(RAMP);
     assert_eq!(m.away().len(), 1);
 }
 

@@ -138,12 +138,15 @@ stays on the computer until you send it yourself.
   through), what its stream sends and the 3D stage's screens showing it too; a sub display
   takes its own master and that of the display it is part of. A line-up's crosses, camera
   alignment's patterns and a display computer's card are never darkened. The sound masters
-  multiply each cue's sound on its audio output (a cue on a bus by the bus's output), before
-  the output's EQ, delay and limiter; LTC timecode and an audition are never touched. On a show
-  network the primary's masters apply on every computer, each display computer to its own
-  displays and each audio output where it plays; each computer glides by its own clock, a
-  computer that joins late has them too, and a display computer's faders show the primary's,
-  greyed. OSC `/newq/master/…` and MIDI faders move them too (see Remote control).
+  turn down each cue's own sound on its audio output (a cue on a bus by the bus's output), so
+  they come before the buses' and outputs' EQ, compressors, ducking, delay and limiter, and a
+  reverb or echo on a cue still rings out after a mute; LTC timecode and an audition are never
+  touched. Test Mode runs with the masters as they are (put them back first to measure at
+  full); a master of a display that Test Mode's own show hasn't got waits and acts again
+  afterwards. On a show network the primary's masters apply on every computer, each display
+  computer to its own displays and each audio output where it plays; each computer glides by
+  its own clock, a computer that joins late has them too, and a backup's Overrides (Ctrl+Shift+O
+  opens it there too) shows the primary's, greyed. OSC `/newq/master/…` and MIDI faders move them too (see Remote control).
 - **Audition: preview a cue while the show plays or the house is in.** Right-click a
   cue ▸ *Audition*, press the 🎧 *Audition* button in its inspector, or press
   **Ctrl+Shift+A** (Cmd+Shift+A on a Mac) to play the selected cue on this computer alone:
@@ -1860,8 +1863,9 @@ stays on the computer until you send it yourself.
     `/newq/master/sound/reset`. A level past the fader's ends is kept at them. Like every
     move of a master it is never an edit of the show, and works in Show mode. A MIDI fader
     moves a master too: in *Settings ▸ MIDI ▸ Faders* choose the master in place of *Cue*
-    (its range is then dB for sound, 0 to 1 for a picture's brightness). An older NewQ
-    opening the show reads such a fader as one with no cue, which moves nothing.
+    (its range is then dB for sound, 0 to 1 for a picture's brightness, and its cue number is
+    cleared). An older NewQ opening the show reads such a fader as one with no cue, which
+    moves nothing.
   - *Timelines over OSC*: `/timeline/<timeline>/…`, where the timeline is a
     timeline list's name (case doesn't count, and `_` stands for a space), a
     timeline group's cue number, or a reference that can't be mistaken:

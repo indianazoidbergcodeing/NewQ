@@ -686,7 +686,8 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   Picture, `Output(AudioOutputId)`, `Display(OutputId)`), `Fader { level, off }` (dB from
   `LEAST_DB` = `MIN_DB` to `MOST_DB` +10 for sound, 0..1 brightness for picture; `off` = mute or
   black), `Masters` (entries only while away from normal or gliding; `set`/`reset`/`clear`,
-  `tick(show, dt)` lets go of a display's or output's master the show lost, `moving`, `now`,
+  `tick(dt)` (a display's or output's master the show hasn't got is kept, so Test Mode's show
+  standing in doesn't lose the user's; `warning` leaves it out), `moving`, `now`,
   `sound_gain(output)`, `picture_level(display, source)` (a sub display takes its source's too),
   `away()` by the setting (the warning), `mark` (bumped per change), `follow(list)` (a follower:
   listed set, the rest reset)), `MasterNow` (the wire form), `find(show, &remote::MasterRef)`
@@ -696,8 +697,11 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   (real dt: a paused show's masters move); `sound_masters` (per instance, empty while no sound
   master is away or gliding; a voice on a bus by `Voice::bus`'s output, else the cue's, else
   `AudioOut::first_output`) multiplies the per-tick `set_gain`, and `master_gain` the first gain
-  of a voice made (`prepare_*`, `engine/live.rs`), so a cue started under a muted master is
-  silent from its first buffer. API: `master`, `set_master`/`reset_master` (refused on a
+  of a voice made (`prepare_*`, `engine/live.rs`); and the mixer starts a voice's first buffer
+  at the gain set by then (`VoiceShared::sounded` in `mix_voice`; before, it ramped from the gain
+  it was made with), so a cue got ready at normal, then muted, then fired is silent from its
+  first buffer (`a_cue_got_ready_before_the_mute_…`). Per voice: before bus and output processing
+  (compressor, ducking, limiter), and a cue's reverb tail rings on after a mute. API: `master`, `set_master`/`reset_master` (refused on a
   follower), `masters_follow`, `masters_now`/`masters_away`/`masters_mark`, `masters_moving`
   (the app's `playing`), `display_master(id, source)` (the app's cover). Not the audition's
   engine (its masters stay normal) nor an LTC voice. Tests: `masters_tests.rs` (pure),

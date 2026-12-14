@@ -1782,6 +1782,9 @@ fn faders_section(
                     if f.master != was {
                         let sound = masters.iter().find(|(k, ..)| *k == f.master).map(|m| m.2);
                         if let Some(sound) = sound {
+                            // (An older NewQ reads only the cue: none, so it
+                            // moves nothing there.)
+                            f.cue.clear();
                             f.target = if sound {
                                 ValueTarget::Level
                             } else {

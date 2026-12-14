@@ -75,9 +75,8 @@ impl Master {
         Some(v.max(lo).min(hi))
     }
 
-    /// What a master of a display or audio output the show no longer has is
-    /// (it is let go).
-    fn in_show(self, show: &Show) -> bool {
+    /// The show has it (always, for the sound's and the picture's).
+    pub fn in_show(self, show: &Show) -> bool {
         match self {
             Master::Sound | Master::Picture => true,
             Master::Output(id) => show.audio_outputs.iter().any(|o| o.id == id),
@@ -280,15 +279,12 @@ impl Masters {
     }
 
     /// Move every glide on by `dt` seconds (real time: a paused show's
-    /// masters move too), and let go of the masters of displays and audio
-    /// outputs `show` no longer has.
-    pub fn tick(&mut self, show: &Show, dt: f64) {
+    /// masters move too). A master of a display or audio output the show
+    /// hasn't got (Test Mode's show in its place, a follower's show not come
+    /// yet) is kept, and acts again when it is back; only the warning leaves
+    /// it out (`warning`).
+    pub fn tick(&mut self, dt: f64) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        let before = self.entries.len();
-        self.entries.retain(|e| e.master.in_show(show));
-        if self.entries.len() != before {
-            self.mark += 1;
-        }
         let mut moved = false;
         for e in &mut self.entries {
             moved |= e.glide.step(dt);
@@ -410,6 +406,11 @@ pub fn find(show: &Show, which: &MasterRef) -> Result<Master, String> {
 /// which points at the panel (`panel`, made by `settings::MenuItem::path`).
 /// None when all are normal.
 pub fn warning(show: &Show, away: &[MasterNow], panel: &str) -> Option<(String, String)> {
+    let away: Vec<MasterNow> = away
+        .iter()
+        .filter(|n| n.master.in_show(show))
+        .copied()
+        .collect();
     let first = away.first()?;
     let say = |n: &MasterNow| {
         format!(
