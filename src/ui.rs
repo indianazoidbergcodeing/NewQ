@@ -1625,7 +1625,8 @@ pub fn draw(ui: &mut Ui, show: &mut Show, engine: &mut Engine, st: &mut UiState)
         st.json_stale = true;
     }
     if locked {
-        egui::Panel::top("net_locked").show(ui, |ui| network::locked_banner(ui, show, st, &mut actions));
+        egui::Panel::top("net_locked")
+            .show(ui, |ui| network::locked_banner(ui, show, st, &mut actions));
         ui.disable();
     }
     egui::Panel::top("menu").show(ui, |ui| menu_bar(ui, show, st, &mut actions));

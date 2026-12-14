@@ -4973,7 +4973,11 @@ impl Show {
             .outputs
             .iter()
             .filter_map(|o| o.computer)
-            .chain(self.audio_outputs.iter().flat_map(|a| a.computers.iter().copied()))
+            .chain(
+                self.audio_outputs
+                    .iter()
+                    .flat_map(|a| a.computers.iter().copied()),
+            )
             .collect();
         v.sort();
         v.dedup();

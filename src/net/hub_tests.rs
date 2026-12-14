@@ -2574,7 +2574,9 @@ fn the_backup_takes_control_by_itself_when_the_primary_stops() {
     });
     assert!(!b.view().is_primary());
     drop(p);
-    let bv = until(&b, "the backup to take control by itself", |v| v.is_primary());
+    let bv = until(&b, "the backup to take control by itself", |v| {
+        v.is_primary()
+    });
     let took = bv.took.expect("how it took control");
     assert!(took.automatic);
     assert!(took.quiet_ms > 2000, "{}", took.quiet_ms);

@@ -168,7 +168,10 @@ pub enum NetEvent {
     TookControl { from: String, took: proto::Took },
     /// This primary stepped down: `by` took control (`took`: how, when it
     /// said so).
-    SteppedDown { by: String, took: Option<proto::Took> },
+    SteppedDown {
+        by: String,
+        took: Option<proto::Took>,
+    },
     /// A message the hub doesn't handle itself, from a computer of the network.
     #[allow(dead_code)] // what later stages (clock, commands, show sync) receive
     Message { from: NodeId, msg: Msg },

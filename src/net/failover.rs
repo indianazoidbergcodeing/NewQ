@@ -71,10 +71,10 @@ impl Takeover {
         *self == Takeover::default()
     }
 
-    /// The grace time, within `MIN_GRACE_MS`..`MAX_GRACE_MS` (`max`/`min`,
-    /// never a `clamp` on a file's value).
+    /// The grace time, within `MIN_GRACE_MS`..`MAX_GRACE_MS` (the bounds are
+    /// constants, so the clamp can't be inverted; the file gives the value).
     pub fn grace(&self) -> Duration {
-        Duration::from_millis(self.grace_ms.max(MIN_GRACE_MS).min(MAX_GRACE_MS) as u64)
+        Duration::from_millis(self.grace_ms.clamp(MIN_GRACE_MS, MAX_GRACE_MS) as u64)
     }
 }
 
@@ -262,7 +262,10 @@ mod tests {
             grace_ms: ms,
         };
         assert_eq!(t(0).grace(), Duration::from_millis(MIN_GRACE_MS as u64));
-        assert_eq!(t(u32::MAX).grace(), Duration::from_millis(MAX_GRACE_MS as u64));
+        assert_eq!(
+            t(u32::MAX).grace(),
+            Duration::from_millis(MAX_GRACE_MS as u64)
+        );
         assert_eq!(t(5000).grace(), 5 * S);
     }
 
@@ -331,7 +334,10 @@ mod tests {
             ..display(2, 0.3, 3.2)
         }];
         // NodeId(2) is ahead of NodeId(5).
-        assert_eq!(judge(&on(), &f), Verdict::Behind(Duration::from_millis(1500)));
+        assert_eq!(
+            judge(&on(), &f),
+            Verdict::Behind(Duration::from_millis(1500))
+        );
         f.primary_quiet = Some(Duration::from_secs_f64(5.1));
         f.others[0].says = Says::Ago(Duration::from_secs_f64(4.8));
         assert_eq!(judge(&on(), &f), Verdict::Take);

@@ -338,7 +338,8 @@ impl World {
         use crate::net::failover::{Facts, Other, Says};
         let f = &self.fail;
         let p = self.primary;
-        let ago = |t: Option<f64>| t.map(|t| std::time::Duration::from_secs_f64((now - t).max(0.0)));
+        let ago =
+            |t: Option<f64>| t.map(|t| std::time::Duration::from_secs_f64((now - t).max(0.0)));
         Facts {
             me: id(i),
             primary_quiet: ago(f.heard[i][p]),
@@ -650,9 +651,7 @@ impl World {
                 }
                 let leads = self.nodes[i].leader.is_some();
                 let p = self.primary;
-                let primary_ago = (!leads).then(|| {
-                    self.fail.heard[i][p].map_or(now, |t| now - t)
-                });
+                let primary_ago = (!leads).then(|| self.fail.heard[i][p].map_or(now, |t| now - t));
                 let term = self.fail.terms[i];
                 for to in (0..self.nodes.len()).filter(|k| *k != i) {
                     self.send(
@@ -2665,7 +2664,10 @@ fn three_automatic(seed: u64, setting: crate::net::failover::Takeover) -> World 
     w.automatic(5.0, setting, 1);
     w.run(20.0);
     assert!(all_have(&w, 20.0, true, Some(RunState::Running)));
-    assert_eq!(w.fail.took_at, None, "nothing taken while the primary plays");
+    assert_eq!(
+        w.fail.took_at, None,
+        "nothing taken while the primary plays"
+    );
     assert_eq!(
         w.fail.verdicts.last(),
         Some(&crate::net::failover::Verdict::Heard)
@@ -2687,7 +2689,11 @@ fn the_backup_takes_control_by_itself_after_the_grace_time_and_nothing_jumps() {
     // died included).
     let last = w.fail.heard[1][0].unwrap();
     assert!(last <= 20.1, "{last}");
-    assert!(took - last > GRACE, "taken {:.3} s after the last word", took - last);
+    assert!(
+        took - last > GRACE,
+        "taken {:.3} s after the last word",
+        took - last
+    );
     // The display's beacons come once a second: it is known not to hear the
     // primary within a beacon or two of the grace.
     assert!(took < 20.0 + GRACE + 2.5, "taken at {took}");
@@ -2700,7 +2706,11 @@ fn the_backup_takes_control_by_itself_after_the_grace_time_and_nothing_jumps() {
     let f = w.nodes[2].follower.as_ref().unwrap();
     assert_eq!(f.corrections, 0, "{:?}", f.corrected);
     assert!(f.in_step);
-    assert!(w.jumps[2].is_empty(), "the display's cue jumped at {:?}", w.jumps[2]);
+    assert!(
+        w.jumps[2].is_empty(),
+        "the display's cue jumped at {:?}",
+        w.jumps[2]
+    );
     // The new primary runs the show: a seek is done everywhere.
     w.acts(&[(41.0, Act::Seek(200.0))]);
     w.skip = vec![(40.9, 41.5)];
@@ -2796,7 +2806,11 @@ fn the_old_primary_returns_as_the_backup_and_control_stays() {
     assert!((30.0..33.0).contains(&down), "{down}");
     assert_eq!(w.leaders(), vec![1], "one primary");
     assert!(w.nodes[0].follower.is_some(), "the old primary follows");
-    assert_eq!((w.fail.terms[0], w.fail.terms[1]), (2, 2), "the new term, obeyed");
+    assert_eq!(
+        (w.fail.terms[0], w.fail.terms[1]),
+        (2, 2),
+        "the new term, obeyed"
+    );
     assert_eq!(w.primary, 1, "no hand-back");
     assert!(all_have(&w, 60.0, true, Some(RunState::Running)));
     assert!(w.nodes[2].follower.as_ref().unwrap().in_step);

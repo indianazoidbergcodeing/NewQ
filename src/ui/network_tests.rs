@@ -1320,8 +1320,10 @@ fn automatic_takeover_is_set_on_the_page_and_said_on_both_computers() {
         assert_eq!(show.takeover.grace_ms, 3000);
     }
     // A backup following Booth, with it on: its banner says so.
-    let mut st = UiState::default();
-    st.net = Arc::new(follower_view(Role::Backup));
+    let mut st = UiState {
+        net: Arc::new(follower_view(Role::Backup)),
+        ..Default::default()
+    };
     let mut show = Show::default();
     show.takeover.automatic = true;
     let mut w = Win::new();
@@ -1345,7 +1347,9 @@ fn automatic_takeover_is_set_on_the_page_and_said_on_both_computers() {
     v.took = Some(took);
     let words = takeover_words(&v).unwrap();
     assert!(
-        words.contains("took control by itself") && words.contains("Booth") && words.contains("3.4 s"),
+        words.contains("took control by itself")
+            && words.contains("Booth")
+            && words.contains("3.4 s"),
         "{words}"
     );
     assert!(words.contains(&time_of_day(took.at_ms)), "{words}");
@@ -1354,7 +1358,10 @@ fn automatic_takeover_is_set_on_the_page_and_said_on_both_computers() {
         ..Default::default()
     };
     let (line, _) = st.takeover_line().unwrap();
-    assert!(line.contains("(automatic)") && line.contains("Booth"), "{line}");
+    assert!(
+        line.contains("(automatic)") && line.contains("Booth"),
+        "{line}"
+    );
     // The old primary, now the backup.
     let mut v = follower_view(Role::Backup);
     v.stepped_down = Some(crate::net::hub::SteppedDown {
@@ -1373,7 +1380,12 @@ fn automatic_takeover_is_set_on_the_page_and_said_on_both_computers() {
         net: Arc::new(v),
         ..Default::default()
     };
-    assert!(st.takeover_line().unwrap().0.contains("this computer is the backup"));
+    assert!(
+        st.takeover_line()
+            .unwrap()
+            .0
+            .contains("this computer is the backup")
+    );
     let mut show = Show::default();
     let mut w = Win::new();
     w.settle(&mut show, &mut st);

@@ -421,7 +421,11 @@ impl UiState {
         let words = takeover_words(&self.net)?;
         let short = if self.net.is_primary() {
             let took = self.net.took?;
-            let from = self.net.took_control_from.as_deref().unwrap_or("the primary");
+            let from = self
+                .net
+                .took_control_from
+                .as_deref()
+                .unwrap_or("the primary");
             format!(
                 "Show network: took control from {from} at {}{}",
                 time_of_day(took.at_ms),

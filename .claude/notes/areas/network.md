@@ -261,7 +261,7 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   output that names the old primary stays with it.
   Automatic takeover (R7's ruling 2026-12-14: optional, off by default): `net/failover.rs` (pure, ages as
   arguments): `Takeover { automatic, grace_ms }` is `Show::takeover` (lenient, unwritten at its default;
-  `DEFAULT_GRACE_MS` 3000, `grace()` kept in `MIN_GRACE_MS`..`MAX_GRACE_MS` by max/min), drawn by
+  `DEFAULT_GRACE_MS` 3000, `grace()` clamped to the constants `MIN_GRACE_MS`..`MAX_GRACE_MS`), drawn by
   `ui/network.rs::takeover` in `settings::AUTOMATIC_TAKEOVER` (Show network page, the show's: a backup
   judges by the show the primary sent). `judge(&Takeover, &Facts) -> Verdict`: Off; NeverHeard (not
   heard and obeyed in this run); NoClock (shared clock not locked: R21); NoShow; Left (`Msg::Leaving`,
