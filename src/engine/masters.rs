@@ -77,6 +77,12 @@ impl Engine {
         self.masters.picture_level(display, source)
     }
 
+    /// Display `display`'s own master alone (its picture is made of other
+    /// displays' pictures, theirs already in them), 0 to 1.
+    pub fn display_master_own(&self, display: OutputId) -> f32 {
+        self.masters.now(Master::Display(display)).clamp(0.0, 1.0)
+    }
+
     /// What the sound masters multiply cue `m`'s sound by now: the sound
     /// master's and that of the audio output it plays on (its bus's, else its
     /// own, else the first).

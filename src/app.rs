@@ -2312,6 +2312,23 @@ impl App {
     /// Start, restart and stop the streams the show asks for, and give each
     /// the picture it is to send: the display's own picture on its own canvas,
     /// without the shaping a projector needs.
+    /// The black the displays' masters cover them with (`master_cover`),
+    /// once it is on the graphics card.
+    fn black_texture(&mut self, gpu: &Gpu) -> Option<Arc<LayerTexture>> {
+        let black = self.black.get_or_insert_with(|| {
+            let tex = Arc::new(LayerTexture::new_rgba(gpu, 2, 2));
+            upload::first(
+                self.uploader.as_ref(),
+                gpu,
+                &tex,
+                upload::Kind::Rgba,
+                &[0, 0, 0, 255].repeat(4),
+            );
+            tex
+        });
+        black.is_filled().then(|| black.clone())
+    }
+
     fn update_streams(
         &mut self,
         groups: &HashMap<OutputId, OutputGroup>,
@@ -2483,9 +2500,18 @@ impl App {
                 match mapped.get(&key) {
                     Some(frame) => {
                         make_map_slots(crate::mapped::MapOwner::Capture(running.slot), 0, frame);
+                        let mut layers = vec![whole_layer(frame.target.clone())];
+                        // Its own master, as its window has it (the canvases'
+                        // are in their pictures).
+                        let level = cover_level(&self.engine, *id, *id, true);
+                        if level < 1.0
+                            && let Some(black) = self.black.clone().filter(|b| b.is_filled())
+                        {
+                            layers.push(master_cover(black, level));
+                        }
                         running.thread.submit_mapped(
                             vec![OutputGroup {
-                                layers: vec![whole_layer(frame.target.clone())],
+                                layers,
                                 geometry: plain_geometry(running.size),
                             }],
                             vec![frame.clone()],
@@ -3031,6 +3057,24 @@ impl App {
                 held_layers(&self.textures, engine_layers)
             };
 
+            // The display's master (the Overrides panel): black over its
+            // picture at one less its brightness, so every layer under it,
+            // blended, masked or not, dims as one. Before the streams, the 3D
+            // stage's screens, the mapped projectors and the previews take
+            // the picture. A display drawn from other displays' pictures (a
+            // mapped projector's, one showing the 3D stage) has their masters
+            // in them already: only its own here (`cover_level`). The frame
+            // rate and the test patterns go over it (a line-up in a
+            // blackout), as do a line-up's crosses, camera alignment and a
+            // display computer's card later.
+            let level = cover_level(&self.engine, id, source, mapped || stage_source.is_some());
+            if level < 1.0 {
+                match self.black_texture(gpu) {
+                    Some(black) => layers.push(master_cover(black, level)),
+                    None => self.uploads_waiting = true,
+                }
+            }
+
             // The frame rate, in the corner, if asked for and only over a
             // picture: an idle output stays black.
             if self.ui.prefs.fps_on_output && has_picture {
@@ -3147,32 +3191,6 @@ impl App {
                 }
                 if let Some(ctl) = &self.control {
                     ctl.window.request_redraw();
-                }
-            }
-
-            // The display's master (the Overrides panel): black over all of
-            // it at one less its brightness, so every layer under it, blended,
-            // masked or not, dims as one. Before the streams, the 3D stage's
-            // screens and the previews take the picture; a line-up's crosses,
-            // camera alignment and a display computer's card go over it
-            // later, never dimmed.
-            let level = self.engine.display_master(id, source);
-            if level < 1.0 {
-                let black = self.black.get_or_insert_with(|| {
-                    let tex = Arc::new(LayerTexture::new_rgba(gpu, 2, 2));
-                    upload::first(
-                        self.uploader.as_ref(),
-                        gpu,
-                        &tex,
-                        upload::Kind::Rgba,
-                        &[0, 0, 0, 255].repeat(4),
-                    );
-                    tex
-                });
-                if black.is_filled() {
-                    layers.push(master_cover(black.clone(), level));
-                } else {
-                    self.uploads_waiting = true;
                 }
             }
 
@@ -5333,6 +5351,19 @@ fn picture_layers(
         layers.push(Mixed::of(&l, texture, textures));
     }
     Mixed::resolve(layers)
+}
+
+/// How bright display `id` is drawn (its master cover's level): the picture
+/// master's, its own and (a sub display) that of the display it is part of
+/// (`source`); or, for one drawn from other displays' pictures (`composed`:
+/// a mapped projector's, one showing the 3D stage), its own alone, theirs
+/// being in those pictures already.
+fn cover_level(engine: &Engine, id: OutputId, source: OutputId, composed: bool) -> f32 {
+    if composed {
+        engine.display_master_own(id)
+    } else {
+        engine.display_master(id, source)
+    }
 }
 
 /// The cover a display's master draws over its whole picture: `black` at
@@ -7768,5 +7799,57 @@ mod tests {
         // Out of range from a hand-made level: never more than covered.
         assert_eq!(master_cover(black.clone(), -3.0).opacity, 1.0);
         assert_eq!(master_cover(black, 4.0).opacity, 0.0);
+    }
+
+    /// A mapped projector's picture is made of its canvases' pictures, which
+    /// have the picture master's cover in them already: at 50 % its display
+    /// shows the canvas at 50 %, not 25 % (the map stood in for by drawing
+    /// the canvas's picture into a texture the display then shows whole).
+    /// Its own master still dims it.
+    #[test]
+    fn a_mapped_display_takes_the_picture_master_once() {
+        use crate::mapped::gpu_tests::{H, W, gpu, layer, pixel, plain, stretched, window};
+        use crate::masters::{Master, RAMP};
+        let Some(gpu) = gpu() else { return };
+        let mut show = Show::default();
+        let projector = show.outputs[0].id;
+        let canvas = show.add_display();
+        let mut e = Engine::for_tests();
+        e.set_master(Master::Picture, Some(0.5), None);
+        e.tick(&show, RAMP);
+        let black = layer(&gpu, &[0u8, 0, 0, 255].repeat((W * H) as usize));
+        let white = vec![255u8; (W * H * 4) as usize];
+        let covered = |base: OutputLayer, level: f32| {
+            let mut layers = vec![base];
+            if level < 1.0 {
+                layers.push(master_cover(black.clone(), level));
+            }
+            OutputGroup {
+                layers,
+                geometry: plain((W, H)),
+            }
+        };
+        let middle = |px: &[u8]| pixel(px, W / 2, H / 2)[0] as i32;
+        let shown = |e: &Engine| {
+            // The canvas, as `update_outputs` covers it (its picture, the
+            // mapped frame's feed).
+            let feed = covered(
+                stretched(layer(&gpu, &white)),
+                cover_level(e, canvas, canvas, false),
+            );
+            let feed = window(&gpu, &mut None, 0, &[feed], &[]);
+            // The projector's display: that picture, and its own cover.
+            let out = covered(
+                stretched(layer(&gpu, &feed)),
+                cover_level(e, projector, projector, true),
+            );
+            middle(&window(&gpu, &mut None, 1, &[out], &[]))
+        };
+        let v = shown(&e);
+        assert!((v - 128).abs() <= 8, "once, not twice: {v}");
+        e.set_master(Master::Display(projector), Some(0.5), None);
+        e.tick(&show, RAMP);
+        let v = shown(&e);
+        assert!((v - 64).abs() <= 8, "and its own on top: {v}");
     }
 }
