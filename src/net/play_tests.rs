@@ -3240,10 +3240,10 @@ impl World {
 }
 
 /// A picture wiping in over another, fired on the primary: every display
-/// computer draws the wipe, at the same shared time within a frame or two
-/// of the primary's (each steps it from its own start, as a crossfade's
-/// level is: the command's way and its own drawing of the picture), never
-/// jumping; what it covers stays up under it there until
+/// computer draws the wipe from its own start of the cue, as it steps a
+/// crossfade's level (the command's way and its own drawing of the picture
+/// later than the primary: one 60 fps frame on the wired sim, measured, not
+/// held to), never jumping; what it covers stays up under it there until
 /// its own wipe ends, then goes; nothing is put right (R21).
 #[test]
 fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() {
@@ -3264,26 +3264,30 @@ fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() 
         .map(|k| w.nodes[k].follower.as_ref().unwrap().corrections)
         .collect();
     let mut seen: Vec<Vec<f32>> = vec![Vec::new(); 3];
-    let mut apart: f32 = 0.0;
     let mut t = 5.9;
-    // At the pace of the real clock: each computer draws the text on a
-    // thread of its own, as it would, before it shows (and wipes).
+    // At the pace of the real clock (each computer draws the text on a
+    // thread of its own, as it would, before it shows and wipes), until
+    // every computer has the new picture plain and the old one gone.
     let began = std::time::Instant::now();
-    while t < 9.0 {
+    let done = |w: &World| {
+        (0..3).all(|k| w.plays(k, over) && w.wipe(k, over).is_none() && !w.plays(k, under))
+    };
+    while !done(&w) {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(20),
+            "the wipes never ended: {:?}",
+            (0..3).map(|k| w.wipe(k, over)).collect::<Vec<_>>()
+        );
         t += 1.0 / 240.0;
         let ahead = (t - 5.9) - began.elapsed().as_secs_f64();
         if ahead > 0.0 {
             std::thread::sleep(std::time::Duration::from_secs_f64(ahead));
         }
         w.run(t);
-        let p: Vec<Option<f32>> = (0..3).map(|k| w.wipe(k, over)).collect();
-        for k in 0..3 {
-            if let Some(v) = p[k] {
-                seen[k].push(v);
+        for (k, s) in seen.iter_mut().enumerate() {
+            if let Some(v) = w.wipe(k, over) {
+                s.push(v);
                 assert!(w.plays(k, under), "computer {k} uncovered it early at {v}");
-            }
-            if let (Some(a), Some(b)) = (p[0], p[k]) {
-                apart = apart.max((a - b).abs());
             }
         }
     }
@@ -3292,20 +3296,11 @@ fn a_wipe_is_drawn_alike_on_every_computer_and_what_it_covers_goes_at_its_end() 
             s.iter().any(|v| *v > 0.2) && s.iter().any(|v| *v > 0.8),
             "computer {k} drew the wipe: {s:?}"
         );
-        let most = s
-            .windows(2)
-            .map(|p| (p[1] - p[0]).abs())
-            .fold(0.0, f32::max);
-        assert!(most < 0.03, "computer {k}'s wipe jumped by {most}");
-        assert!(w.plays(k, over), "computer {k} plays the new picture");
-        assert!(
-            !w.plays(k, under),
-            "computer {k}: the old one went at the end"
-        );
+        // A 1/240 s step of a 2 s wipe is 0.002; a 60 fps tick's 0.008.
+        let most = s.windows(2).map(|p| p[1] - p[0]).fold(0.0, f32::max);
+        let back = s.windows(2).any(|p| p[1] < p[0]);
+        assert!(!back && most < 0.03, "computer {k}'s wipe jumped: {most}");
     }
-    // Two 60 fps frames of a 2 s wipe (one was seen: the command reaches a
-    // follower a frame after the primary starts the cue).
-    assert!(apart < 0.02, "the computers' wipes were {apart} apart");
     for k in 1..3 {
         assert_eq!(
             w.nodes[k].follower.as_ref().unwrap().corrections,

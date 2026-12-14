@@ -18,6 +18,10 @@
 //! and draws what is above the last blended layer and the edge blend there.
 //! One copy per blended layer and one blit per frame, only while one plays.
 //!
+//! A wipe under way (`show::wipes`) is one more term of a layer's cover
+//! (`wipe_cover`), in the display's canvas frame: the layer is drawn by the
+//! over pipeline only while its wipe runs, and is plain again at its end.
+//!
 //! Colour: blended on the picture as the compositor holds it, display-
 //! encoded (sRGB-curved) values 0..1, at 8 bits and at 16 (`deep.rs`'s
 //! `Rgba16Float` holds the same encoded values; only an HDR present pass

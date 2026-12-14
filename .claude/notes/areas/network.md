@@ -628,9 +628,13 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
 ## Wipes on every computer (Dec 2026)
 
   Nothing new travels: a wipe is the cue's transition and `MediaCue::wipe`, in the show each
-  follower takes. Each computer steps the wipe's progress from its own start of the cue, as it
-  does a crossfade's level (no correction path, R21), so the computers draw it within a frame or
-  two of each other plus the command's way; what it covers goes on each one when its own wipe
-  ends. Test: `play_tests.rs`'s `a_wipe_is_drawn_alike_on_every_computer_…` (two followers on
-  the wired sim: never apart by 0.02 of the wipe, never a jump, never uncovered early, nothing
-  put right).
+  follower takes. Each computer steps the wipe's progress from its own start of the cue (its
+  first frame), as it does a crossfade's level, not anchored to shared time: a follower is behind
+  by the command's way and its own drawing of the picture (one 60 fps frame of a 2 s wipe on the
+  wired sim, measured, not asserted; a slow decoder would add more). No correction path (R21).
+  What it covers goes on each one when its own wipe ends. Anchoring it (`Param::ramp_at` on the
+  cue's time, as screens and buses do) would close that gap but needs an R21 look first: a late
+  first frame would then start part way. Test: `play_tests.rs`'s `a_wipe_is_drawn_alike_on_every_
+  computer_…` (two followers, real-clock pace while each draws, ends when every computer has the
+  new picture plain and the old gone: every one drew it, never back or a jump, never uncovered
+  early, nothing put right).

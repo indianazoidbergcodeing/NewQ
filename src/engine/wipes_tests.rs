@@ -198,18 +198,29 @@ fn a_group_starts_its_next_picture_early_to_wipe_over_the_last() {
     }
     let mut e = Engine::for_tests();
     fire(&mut e, &show, group);
+    // The test's time, a hundredth at a time; each picture is drawn on its
+    // thread before it shows, so wait (no time passing) until the next one
+    // is drawn whenever it is due.
+    let t0 = Instant::now();
     let mut wiped = false;
-    for _ in 0..200 {
-        e.tick(&show, 0.01);
+    while active(&e, first).is_some() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the first never went"
+        );
+        e.tick(&show, 0.0);
+        if e.pending.is_empty() && e.active.iter().all(|a| a.started) {
+            e.tick(&show, 0.01);
+        } else {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let s = on(&e, d);
         if let [(x, ox, None), (y, oy, Some(_))] = s.as_slice() {
             assert_eq!((*x, *y), (first, next));
             assert_eq!((*ox, *oy), (1.0, 1.0), "both whole while it wipes");
             wiped = true;
         }
-        // Each drawn on its thread before it shows.
-        std::thread::sleep(Duration::from_millis(1));
     }
     assert!(wiped, "the next picture wiped over the first");
-    assert!(active(&e, first).is_none());
+    assert!(active(&e, next).is_some());
 }

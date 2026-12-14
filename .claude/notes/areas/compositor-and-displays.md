@@ -742,7 +742,7 @@ restart and `adapters::look_every`.
   the edge blend in it); no pipeline or texture is made (`MixKit::made() == (0, 0)`: test). The
   plain `fs` is `shade(in)` premultiplied: the same sums, the same pixels. What does change for
   it: a small `Vec` of the layers per composite, `let_go`'s one atomic load, and the uniform
-  written is 144 bytes larger (`LayerUniform::mix`, `MixUniform`, before `mx`, so `used()` still
+  written is 144 bytes larger (176 since the wipes' two rows) (`LayerUniform::mix`, `MixUniform`, before `mx`, so `used()` still
   cuts the mesh; read only by the mix pipelines). Measured on lavapipe (`--bench-video --gpu`,
   4 layers): p50 55.3 ms against 54.6 ms before, within its noise.
   **Warm-up:** `Compositor::pipeline` notes each format drawn in (`MixKit::note_format`); while the
