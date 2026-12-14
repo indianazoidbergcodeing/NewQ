@@ -113,7 +113,7 @@ struct Fail {
     adopting: Vec<bool>,
     /// This computer stalls in this span (true time): no ticks, nothing
     /// sent, what comes to it waits until it goes on.
-    frozen: Option<(usize, f64, f64)>,
+    frozen: Vec<(usize, f64, f64)>,
     /// heard[to][from]: when `to` last heard anything from `from` (true time).
     heard: Vec<Vec<Option<f64>>>,
     /// said[to][from]: what `from`'s last beacon said of its primary (s ago).
@@ -136,6 +136,7 @@ struct Fail {
     last_pass: Vec<Option<f64>>,
     pass_heard: Vec<Option<f64>>,
     stalls: Vec<crate::net::failover::Stalls>,
+    just_stalled: Vec<bool>,
     clear_since: Vec<Option<f64>>,
     /// Every verdict the backup came to, in order, without repeats.
     verdicts: Vec<crate::net::failover::Verdict>,
@@ -368,6 +369,7 @@ impl World {
             last_pass: vec![None; n],
             pass_heard: vec![None; n],
             stalls: vec![Default::default(); n],
+            just_stalled: vec![false; n],
             clear_since: vec![None; n],
             ..Fail::default()
         };
@@ -377,11 +379,17 @@ impl World {
         }
     }
 
-    /// Computer `i` is stalled at true time `now`.
-    fn frozen(&self, i: usize, now: f64) -> bool {
+    /// Computer `i` is stalled at true time `now`: until when.
+    fn frozen_until(&self, i: usize, now: f64) -> Option<f64> {
         self.fail
             .frozen
-            .is_some_and(|(who, a, b)| who == i && now >= a && now < b)
+            .iter()
+            .find(|&&(who, a, b)| who == i && now >= a && now < b)
+            .map(|f| f.2)
+    }
+
+    fn frozen(&self, i: usize, now: f64) -> bool {
+        self.frozen_until(i, now).is_some()
     }
 
     /// The computers that run a show (have a leader), alive.
@@ -401,7 +409,9 @@ impl World {
         Facts {
             me: id(i),
             term: f.terms[i],
-            primary_quiet: ago(f.heard[i][p]).map(|q| f.stalls[i].quiet(q)),
+            primary_quiet: ago(f.heard[i][p]),
+            stalled: f.stalls[i].owed(),
+            just_stalled: f.just_stalled[i],
             clear_for: ago(f.clear_since[i]),
             primary_left: f.left[i] == Some(p),
             clock_locked: self.nodes[i].est.as_ref().is_some_and(|e| e.locked()),
@@ -449,7 +459,7 @@ impl World {
         let heard = self.fail.heard[i][p];
         let heard_again = heard != self.fail.pass_heard[i];
         self.fail.pass_heard[i] = heard;
-        self.fail.stalls[i].pass(
+        self.fail.just_stalled[i] = self.fail.stalls[i].pass(
             std::time::Duration::from_secs_f64(gap.max(0.0)),
             heard_again,
         );
@@ -550,10 +560,7 @@ impl World {
             }
             if next_w == Some(t) {
                 let (now, (from, to, w)) = self.wires.pop().unwrap();
-                if let Some((who, _, b)) = self.fail.frozen
-                    && who == to
-                    && self.frozen(to, now)
-                {
+                if let Some(b) = self.frozen_until(to, now) {
                     // Read just after it goes on (its first pass comes before
                     // what waited on its sockets).
                     self.wires.push(b + 0.005, (from, to, w));
@@ -584,8 +591,11 @@ impl World {
                 self.fail.said[to][from] = primary_ago;
                 self.fail.beacon_of[to][from] = Some((term, leads));
                 // A computer that runs the show hears one with a higher term
-                // that runs it too: it steps down (`node::judge`).
-                if leads && self.nodes[to].leader.is_some() && term > self.fail.terms[to] {
+                // that runs it too, or the same term and a higher id: it steps
+                // down (`node::judge`'s tie by id).
+                let newer =
+                    term > self.fail.terms[to] || (term == self.fail.terms[to] && from > to);
+                if leads && self.nodes[to].leader.is_some() && newer {
                     self.fail.terms[to] = term;
                     self.fail.follows[to] = from;
                     self.fail.stepped_down = Some(now);
@@ -858,9 +868,8 @@ impl World {
         if self.dead[i] {
             return;
         }
-        if self.frozen(i, now) {
+        if let Some(b) = self.frozen_until(i, now) {
             // Stalled: no more ticks until it goes on (`Ev::Thaw`).
-            let b = self.fail.frozen.map_or(now, |f| f.2);
             self.q.push(b, Ev::Thaw(i));
             return;
         }
@@ -3018,7 +3027,7 @@ fn a_second_backup_that_hears_the_new_primary_holds_back() {
 #[test]
 fn a_primary_that_stalls_past_the_grace_comes_back_as_the_backup() {
     let mut w = three_automatic(69, takeover_on());
-    w.fail.frozen = Some((0, 20.0, 24.0));
+    w.fail.frozen = vec![(0, 20.0, 24.0)];
     w.run(45.0);
     let took = w.fail.took_at.expect("taken during the stall");
     assert!(took > 20.0 + GRACE - 0.3 && took < 24.0, "{took}");
@@ -3080,14 +3089,15 @@ fn a_backup_cut_off_with_another_computer_holds_back() {
 
 /// A backup that froze for 5 s (a stall) while the primary lives, with no
 /// other computer to ask (primary and backup alone): when it goes on, its
-/// first pass comes before it has read what the primary sent meanwhile. Its
-/// count of the silence starts again, so it doesn't take control.
+/// first pass comes before it has read what the primary sent meanwhile. The
+/// stall isn't counted as the primary's silence, and no pass right after a
+/// stall takes control, so it doesn't.
 #[test]
 fn a_frozen_backup_does_not_take_control_on_thawing_while_the_primary_lives() {
     let mut w = playing_one(71, Network::wired(), |_| {});
     w.automatic(5.0, takeover_on(), 1);
     w.run(20.0);
-    w.fail.frozen = Some((1, 20.0, 25.0));
+    w.fail.frozen = vec![(1, 20.0, 25.0)];
     w.run(40.0);
     assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
     assert_eq!(w.leaders(), vec![0]);
@@ -3141,4 +3151,36 @@ fn the_first_backup_takes_control_though_its_display_beacons_were_lost() {
     assert_eq!(w.fail.took, vec![1], "{:?}", w.fail.verdicts);
     assert_eq!(w.leaders(), vec![1], "one primary");
     assert!(all_have(&w, 45.0, true, Some(RunState::Running)));
+}
+
+/// A short stall (1.2 s), one pass, then a long one (10 s) before what the
+/// primary sent after the first is read, the primary alive throughout: the
+/// pass after the long stall doesn't take control (it follows a stall), and
+/// the next has heard the primary.
+#[test]
+fn a_short_stall_then_a_long_one_takes_nothing_while_the_primary_lives() {
+    let mut w = playing_one(74, Network::wired(), |_| {});
+    w.automatic(5.0, takeover_on(), 1);
+    w.run(20.0);
+    w.fail.frozen = vec![(1, 20.0, 21.2), (1, 21.201, 31.2)];
+    w.run(45.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert_eq!(w.leaders(), vec![0]);
+}
+
+/// A partition (as `a_backup_cut_off_with_another_computer_holds_back`), then
+/// the backup stalls for 4 s: the display that went quiet with the primary
+/// still holds it, judged against the silence as it was, not with the stall
+/// taken off.
+#[test]
+fn a_backup_cut_off_and_then_stalled_still_holds_back() {
+    let mut w = four_automatic(75, &[1]);
+    w.run(20.0);
+    for (a, b) in [(0, 1), (0, 2), (3, 1), (3, 2)] {
+        w.fail.cuts.push((a, b, 20.0, f64::INFINITY));
+    }
+    w.fail.frozen = vec![(1, 24.0, 28.0)];
+    w.run(50.0);
+    assert_eq!(w.fail.took_at, None, "{:?}", w.fail.verdicts);
+    assert_eq!(w.leaders(), vec![0]);
 }

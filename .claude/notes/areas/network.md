@@ -276,15 +276,20 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   CHANGELOG); OthersHear (a heard computer's last beacon, `Beacon::primary_ms` (since start when never
   heard), said it heard the primary within the grace: an old "I hear it" is never aged into "I don't");
   Older (it says nothing: an older NewQ holds back); LostHearer (a computer heard in this run, gone
-  quiet no more than the grace before the primary, whose last word was "I hear it": this backup may
+  quiet no more than the grace before the primary (compared with the raw silence, the stall not taken
+  off), whose last word was "I hear it" or nothing (an older NewQ): this backup may
   be cut off with the computers it still hears; the safe side, ruled 2026-12-14: a primary and a display
   that die together leave it to Take control); Behind (several backups: `STAGGER` (3 s, three beacons)
   per lower-id backup heard, counted from `Facts::clear_for`, when nothing but its turn held it, not
-  from the silence); Take. `would_hold` (NeverHeard, NoClock, NoShow, NamedUnheard, Older) is said while
+  from the silence); Stalled (a pass right after a stall longer than any before it in this silence takes nothing); Take.
+  `Facts::primary_quiet` is the raw silence (what `Took::quiet_ms` and the log say), `Facts::stalled`
+  the stall taken off it for the grace only. `would_hold` (NeverHeard, NoClock, NoShow, NamedUnheard, Older) is said while
   the primary is heard (`Verdict::standing_words`), so the banner never promises a takeover that can't
   happen. The hub (`State::mind_stall`: passes `failover::STALL_GAP` (1 s) or more apart, measured from
-  one pass's end to the next's start, are a stall taken off the primary's silence once until it is
-  heard again (`failover::Stalls`); `primary_last`, which the beacon says, is untouched; a backup only; `note_primary`, `failover_facts`, `failover` each tick, the beacon refreshed each
+  one pass's end to the next's start, are a stall: the longest one since the primary was last heard
+  is taken off its silence (`failover::Stalls`; not their sum, so repeated stalls still let a death
+  show, and a short one can't use up a long one's allowance), worked out after `note_primary` read this pass's word;
+  `primary_last`, which the beacon says, is untouched; a backup only; `note_primary`, `failover_facts`, `failover` each tick, the beacon refreshed each
   tick) calls `take_control(now, Some(quiet))`, the manual path. `proto::Took` (automatic, `at_ms` wall
   time, quiet) goes in the new primary's `Hello::took` (lenient); the old primary keeps
   `NetView::stepped_down` in `proved`'s step-down. `NetEvent::TookControl`/`SteppedDown` go to the
@@ -295,15 +300,16 @@ See also: the blocks after the real tests also hold notes for other areas: pictu
   (`World::automatic`/`automatic_with`, `Fail`: beacons, `cuts`, `frozen` (a stall: no ticks, what comes
   waits and is read just after it goes on), each computer's own `follows` with `adopt_delay`, backups
   judging each tick with the hub's stall rule and `clear_since`, `named` for `known_unheard`, step-down
-  on a higher term; `show_from_primary` is always true there: `World` shares one show object, so the
+  on a higher term or the same term and a higher id (`node::judge`'s tie); `frozen` is a list of spans; `show_from_primary` is always true there: `World` shares one show object, so the
   rule is covered by `judge`'s unit test and `Playing::took_this_run`; after the grace and not before with nothing jumping, off, a cut between backup and
   primary alone, that cut with the display's beacons lost, the backup isolated, a primary that leaves,
   the old primary back as backup with no jump or correction, a second backup holding back for the
   first, the first backup still first when the display's beacons to it were lost, a backup cut off with
-  a second computer, a frozen backup thawing while the primary lives, a named computer never heard, a
+  a second computer, a frozen backup thawing while the primary lives, a short
+  stall then a long one, a partition then a backup stall, a named computer never heard, a
   primary stalled past the grace), `hub_tests.rs` (loopback: by itself after a silent stop
   with the old primary's note at an 8 s grace; a quit said and then 4 s of pings is not replaced; a
-  stall taken off once, repeated stalls not), `show.rs` `automatic_takeover_follows_the_show_…`. Known: a primary whose
+  stall taken off, repeated stalls not added up), `show.rs` `automatic_takeover_follows_the_show_…`. Known: a primary whose
   app froze while its hub thread still pings is heard; `primary_ms` doesn't say which primary it is
   about (a display already following a new primary reports that one). The commands a backup holds back
   (`Follower::step`: its show isn't the primary's yet, mid-edit) are let go at an automatic takeover as at

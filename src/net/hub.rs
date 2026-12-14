@@ -692,8 +692,10 @@ struct State {
     /// primary's last word as it stood then.
     last_pass: Option<Instant>,
     pass_heard: Option<Instant>,
-    /// This backup's own stalls, taken off the primary's silence.
+    /// This backup's own stalls, taken off the primary's silence, and
+    /// whether this pass follows one.
     stalls: super::failover::Stalls,
+    just_stalled: bool,
     /// Since when nothing but its turn holds a takeover back (`Facts::clear_for`).
     clear_since: Option<Instant>,
     /// How and when this computer took control.
@@ -742,6 +744,7 @@ impl State {
             last_pass: None,
             pass_heard: None,
             stalls: Default::default(),
+            just_stalled: false,
             clear_since: None,
             took: None,
             stepped_down: None,
@@ -2098,8 +2101,9 @@ impl State {
             self.twin_self = None;
         }
         self.keep_clock();
-        self.mind_stall(now);
+        // What this pass read of the primary first: a stall is judged with it.
         self.note_primary(now);
+        self.mind_stall(now);
         self.failover(now);
         // Its beacon says afresh when it last heard the primary.
         self.refresh_beacon();
@@ -2566,6 +2570,7 @@ impl State {
             self.last_pass = None;
             self.pass_heard = None;
             self.stalls = Default::default();
+            self.just_stalled = false;
             return;
         }
         let gap = self
@@ -2577,7 +2582,9 @@ impl State {
         self.pass_heard = heard;
         // Made the pass's end by `tick` (its own work isn't a stall).
         self.last_pass = Some(now);
-        if self.stalls.pass(gap, heard_again) {
+        let owed = self.stalls.owed();
+        self.just_stalled = self.stalls.pass(gap, heard_again);
+        if self.stalls.owed() != owed && !self.stalls.owed().is_zero() {
             log::info!(
                 "show network: this computer stalled for {:.1} s: that time isn't counted as \
                  the primary's silence",
@@ -2633,7 +2640,9 @@ impl State {
             primary_quiet: self
                 .primary_last
                 .filter(|(p, _)| *p == id)
-                .map(|(_, t)| self.stalls.quiet(now.saturating_duration_since(t))),
+                .map(|(_, t)| now.saturating_duration_since(t)),
+            stalled: self.stalls.owed(),
+            just_stalled: self.just_stalled,
             clear_for: self.clear_since.map(|t| now.saturating_duration_since(t)),
             primary_left: self.primary_left.is_some_and(|(p, _)| p == id),
             clock_locked: self.clock.now().is_some_and(|n| n.locked),

@@ -2789,7 +2789,8 @@ never copy media by hand, and nothing waits for it.
   heard the primary went quiet together with it (the backup may be the one cut
   off, with the computers it still hears): so if the primary and a display
   computer stop together, the backup holds and *Take control* is pressed by
-  hand. **With only two
+  hand. A display computer on the same power strip or network switch as the
+  primary goes with it, so there too the takeover is left to *Take control*. **With only two
   computers** (a primary and a backup, no display computers) a pulled backup
   cable can't be told from a dead primary: the backup takes control, and when
   the two meet again the backup's control stands. The backup's banner says

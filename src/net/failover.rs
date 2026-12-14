@@ -58,34 +58,37 @@ pub const STAGGER: Duration = Duration::from_secs(3);
 pub const STALL_GAP: Duration = Duration::from_secs(1);
 
 /// A backup's own stalls: what the primary sent while it stalled may not have
-/// been read yet when it goes on, so the stall is taken off the primary's
-/// silence, at most once until the primary is heard again (stalls that come
-/// back again and again can't hold off a real death for ever). What this
-/// computer beacons of the primary is never changed by it.
+/// been read yet when it goes on, so the longest stall since the primary was
+/// last heard is taken off its silence (one stall's worth, not their sum:
+/// stalls that come back again and again can't hold off a real death for
+/// ever, and a short stall can't use up the allowance a long one after it
+/// needs). What this computer beacons of the primary is never changed by it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stalls {
     owed: Duration,
-    credited: bool,
 }
 
 impl Stalls {
     /// A pass `gap` after the last; `heard_again`: the primary was heard
-    /// since the last pass. True when this pass's stall was taken off.
+    /// since the last pass (worked out after this pass read what came). True
+    /// when this pass follows a stall longer than any before it in this
+    /// silence (`Facts::just_stalled`: it takes nothing, as what came during
+    /// the stall may not be read yet; a stall no longer than one already
+    /// allowed for doesn't hold, so repeated stalls still let a death show).
     pub fn pass(&mut self, gap: Duration, heard_again: bool) -> bool {
         if heard_again {
             *self = Stalls::default();
         }
-        if gap >= STALL_GAP && !self.credited {
+        if gap >= STALL_GAP && gap > self.owed {
             self.owed = gap;
-            self.credited = true;
             return true;
         }
         false
     }
 
-    /// The primary's silence with the stall taken off.
-    pub fn quiet(&self, quiet: Duration) -> Duration {
-        quiet.saturating_sub(self.owed)
+    /// The stall taken off the primary's silence (`Facts::stalled`).
+    pub fn owed(&self) -> Duration {
+        self.owed
     }
 }
 
@@ -155,9 +158,15 @@ pub struct Facts {
     pub me: NodeId,
     /// The term this computer follows.
     pub term: u64,
-    /// Since the primary was last heard (a session's message or a beacon).
-    /// None: not heard in this run.
+    /// Since the primary was last heard (a session's message or a beacon),
+    /// as it is (a stall included). None: not heard in this run.
     pub primary_quiet: Option<Duration>,
+    /// This backup's own stall, taken off `primary_quiet` for the grace
+    /// (`Stalls::owed`); not off the other computers' silences, which are
+    /// compared with the silence as it is.
+    pub stalled: Duration,
+    /// This pass follows a stall: it takes nothing.
+    pub just_stalled: bool,
     /// The primary said it was leaving and hasn't been heard since.
     pub primary_left: bool,
     /// This computer's shared clock is locked to the primary's.
@@ -212,6 +221,8 @@ pub enum Verdict {
     NewerPrimary(NodeId),
     /// Another backup goes first: this long more.
     Behind(Duration),
+    /// This pass follows this computer's own stall: nothing is taken on it.
+    Stalled,
     /// Take control now.
     Take,
 }
@@ -221,9 +232,11 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
     if !setting.automatic {
         return Verdict::Off;
     }
-    let Some(quiet) = f.primary_quiet else {
+    let Some(raw) = f.primary_quiet else {
         return Verdict::NeverHeard;
     };
+    // The silence with this backup's own stall taken off, for the grace.
+    let quiet = raw.saturating_sub(f.stalled);
     if !f.clock_locked {
         return Verdict::NoClock;
     }
@@ -261,11 +274,19 @@ pub fn judge(setting: &Takeover, f: &Facts) -> Verdict {
     // A computer heard before that went quiet with the primary (not long
     // before it) and last said it heard it: this backup may be cut off
     // together with the computers it still hears. The safe side: held.
+    // (Against the silence as it is: their silences are, too. An older NewQ,
+    // which says nothing, may have heard it.)
     if let Some(o) = f.others.iter().find(|o| {
-        o.heard.is_some_and(|h| h > grace && h <= quiet + grace)
-            && matches!(o.says, Says::Ago(d) if d <= grace)
+        o.heard.is_some_and(|h| h > grace && h <= raw + grace)
+            && match o.says {
+                Says::Ago(d) => d <= grace,
+                Says::Nothing => true,
+            }
     }) {
         return Verdict::LostHearer(o.id);
+    }
+    if f.just_stalled {
+        return Verdict::Stalled;
     }
     let ahead = heard.iter().filter(|o| o.backup && o.id < f.me).count() as u32;
     let need = STAGGER * ahead;
@@ -521,30 +542,51 @@ mod tests {
         // Its last word said it didn't hear the primary either.
         f.others[1] = display(3, 10.2, 9.0);
         assert_eq!(judge(&on(), &f), Verdict::Take);
+        // An older NewQ said nothing: it may have heard it.
+        f.others[1] = Other {
+            says: Says::Nothing,
+            ..display(3, 10.2, 0.0)
+        };
+        assert_eq!(judge(&on(), &f), Verdict::LostHearer(NodeId(3)));
+        // This backup stalled 8 s of those 10: the display, silent as long as
+        // the primary, still counts (its silence is compared as it is).
+        f.others[1] = display(3, 10.2, 0.1);
+        f.stalled = 5 * S;
+        assert_eq!(judge(&on(), &f), Verdict::LostHearer(NodeId(3)));
+        // A pass right after a stall takes nothing.
+        f.others.truncate(1);
+        f.stalled = Duration::ZERO;
+        f.just_stalled = true;
+        assert_eq!(judge(&on(), &f), Verdict::Stalled);
+        f.just_stalled = false;
+        assert_eq!(judge(&on(), &f), Verdict::Take);
     }
 
     #[test]
-    fn a_stall_is_taken_off_the_silence_once_until_the_primary_is_heard() {
+    fn the_longest_stall_is_taken_off_the_silence_until_the_primary_is_heard() {
         let mut st = Stalls::default();
         assert!(!st.pass(Duration::from_millis(100), false));
-        assert_eq!(st.quiet(4 * S), 4 * S);
-        // A 5 s freeze: the silence counts from its end.
+        assert_eq!(st.owed(), Duration::ZERO);
+        // A 5 s freeze: taken off, and the pass follows a stall.
         assert!(st.pass(5 * S, false));
-        assert_eq!(st.quiet(5 * S), Duration::ZERO);
-        // Stall after stall (1.5 s each): only the first is taken off, so a
-        // real death is still taken.
+        assert_eq!(st.owed(), 5 * S);
+        // Stall after stall (1.5 s each): one is taken off, and only the
+        // first pass holds, so a real death is still taken.
         let mut st = Stalls::default();
         let gap = Duration::from_millis(1500);
-        let mut quiet = Duration::ZERO;
-        for _ in 0..8 {
-            quiet += gap;
-            st.pass(gap, false);
-        }
-        assert_eq!(st.quiet(quiet), quiet - gap);
-        assert!(st.quiet(quiet) > Takeover::default().grace());
-        // Heard again: the next stall is taken off again.
-        st.pass(Duration::from_millis(100), true);
         assert!(st.pass(gap, false));
+        for _ in 0..8 {
+            assert!(!st.pass(gap, false));
+        }
+        assert_eq!(st.owed(), gap);
+        // A short stall, then a long one: the long one is allowed for.
+        let mut st = Stalls::default();
+        assert!(st.pass(Duration::from_millis(1200), false));
+        assert!(st.pass(10 * S, false));
+        assert_eq!(st.owed(), 10 * S);
+        // Heard again: from nothing.
+        assert!(!st.pass(Duration::from_millis(100), true));
+        assert_eq!(st.owed(), Duration::ZERO);
     }
 
     #[test]

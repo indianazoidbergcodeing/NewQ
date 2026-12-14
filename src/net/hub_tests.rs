@@ -2635,7 +2635,7 @@ fn a_primary_that_quits_says_so_and_is_not_replaced() {
 }
 
 /// A backup that stalled (its hub's passes over `STALL_GAP` apart) doesn't
-/// count the stall as the primary's silence, once until the primary is heard
+/// count its longest stall as the primary's silence, until the primary is heard
 /// again: passes 1.5 s apart again and again still let a real death show.
 /// What it would beacon of the primary is left alone.
 #[test]
@@ -2652,7 +2652,10 @@ fn a_backup_that_stalled_takes_the_stall_off_the_silence_once() {
     let (out, _events) = crossbeam_channel::unbounded();
     let mut s = State::new(cfg, me, tx, out);
     assert!(s.me.adopted());
-    let quiet = |s: &State, now| s.failover_facts(now).primary_quiet.unwrap();
+    let quiet = |s: &State, now| {
+        let f = s.failover_facts(now);
+        f.primary_quiet.unwrap() - f.stalled
+    };
     let t0 = Instant::now();
     s.primary_last = Some((pid, t0));
     s.mind_stall(t0);
