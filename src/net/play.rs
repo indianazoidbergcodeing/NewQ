@@ -666,7 +666,7 @@ pub struct Leader {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
     Command(Option<NodeId>, Timed),
-    State(PlayState),
+    State(Box<PlayState>),
     /// To all: values set from outside (`Leader::outside`).
     Outside(OutsideBeat),
     /// To all: the masters (`Leader::masters`).

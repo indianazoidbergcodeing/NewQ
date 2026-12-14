@@ -313,7 +313,7 @@ impl App {
         outs.extend(leader.resend(now));
         leader.step(&mut self.engine, &self.show, now);
         if let Some(s) = leader.beat(&self.engine, self.play.hash.unwrap_or(0), now) {
-            outs.push(Out::State(s));
+            outs.push(Out::State(Box::new(s)));
         }
         if let Some(b) = leader.outside(&self.engine, self.play.hash.unwrap_or(0), now) {
             outs.push(Out::Outside(b));
@@ -324,7 +324,7 @@ impl App {
         for o in outs {
             match o {
                 Out::Command(to, t) => self.net.tell(to, Msg::Play(Box::new(t)), true),
-                Out::State(s) => self.net.tell(None, Msg::PlayState(Box::new(s)), true),
+                Out::State(s) => self.net.tell(None, Msg::PlayState(s), true),
                 Out::Outside(b) => self.net.tell(None, Msg::PlayOutside(Box::new(b)), true),
                 Out::Masters(b) => self.net.tell(None, Msg::PlayMasters(Box::new(b)), true),
             }

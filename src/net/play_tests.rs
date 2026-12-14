@@ -912,7 +912,7 @@ impl World {
             outs.extend(l.resend(local));
             l.step(&mut n.engine, show, local);
             if let Some(s) = l.beat(&n.engine, 1, local) {
-                outs.push(Out::State(s));
+                outs.push(Out::State(Box::new(s)));
             }
             if let Some(b) = l.outside(&n.engine, 1, local) {
                 outs.push(Out::Outside(b));
@@ -979,7 +979,7 @@ impl World {
                 Out::State(s) => {
                     self.beats_sent.push(now);
                     for to in (0..self.nodes.len()).filter(|k| *k != i) {
-                        self.send(now, i, to, Wire::State(Box::new(s.clone())));
+                        self.send(now, i, to, Wire::State(s.clone()));
                     }
                 }
                 Out::Outside(b) => {
@@ -2355,12 +2355,12 @@ fn a_master_moved_on_the_primary_glides_alike_on_every_computer() {
         );
     }
     w.run(8.0);
-    for k in 0..3 {
-        assert!(w.nodes[k].engine.master(Master::Display(main)).off);
-        assert_eq!(w.nodes[k].engine.masters_away().len(), 1);
+    for n in &w.nodes {
+        assert!(n.engine.master(Master::Display(main)).off);
+        assert_eq!(n.engine.masters_away().len(), 1);
     }
-    for k in 1..3 {
-        assert_eq!(w.nodes[k].follower.as_ref().unwrap().corrections, 0);
+    for n in &w.nodes[1..] {
+        assert_eq!(n.follower.as_ref().unwrap().corrections, 0);
     }
     // A display computer can't move a master itself.
     assert!(

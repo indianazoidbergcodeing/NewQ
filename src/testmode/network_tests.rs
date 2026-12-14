@@ -288,7 +288,7 @@ impl Rig {
         outs.extend(self.leader.resend(now));
         self.leader.step(&mut self.engine, &self.show, now);
         if let Some(s) = self.leader.beat(&self.engine, hash, now) {
-            outs.push(Out::State(s));
+            outs.push(Out::State(Box::new(s)));
         }
         let mut beats: Vec<PlayState> = Vec::new();
         for o in outs {
@@ -300,7 +300,7 @@ impl Rig {
                         }
                     }
                 }
-                Out::State(s) => beats.push(s),
+                Out::State(s) => beats.push(*s),
                 Out::Outside(_) | Out::Masters(_) => {}
             }
         }
