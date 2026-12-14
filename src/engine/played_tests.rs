@@ -154,3 +154,81 @@ fn a_parked_timelines_clips_are_not_played_and_a_running_ones_are() {
     }
     assert!(e.has_played(first));
 }
+
+#[test]
+fn a_cue_that_cannot_start_is_not_marked() {
+    let mut show = Show::default();
+    let c = show.make_cue(
+        CueType::Video,
+        Some(std::path::PathBuf::from("/no/such/folder/missing.mp4")),
+        0,
+    );
+    let id = c.id;
+    show.cues.push(c);
+    let mut e = Engine::for_tests();
+    e.playhead = Some(id);
+    e.go(&show);
+    for _ in 0..5 {
+        e.tick(&show, 0.05);
+    }
+    assert!(
+        !e.active.iter().any(|a| a.cue_id == id && !a.stopping),
+        "it didn't play"
+    );
+    assert!(!e.has_played(id), "a missing file: no played mark");
+}
+
+#[test]
+fn a_scrubbed_group_timeline_is_not_marked_until_it_runs() {
+    let (show, _, group) = crate::remote::fixtures::show();
+    let key = crate::timeline::TimelineKey::Group(group);
+    let clip = show
+        .cues
+        .iter()
+        .find(|c| c.parent == Some(group))
+        .unwrap()
+        .id;
+    let mut e = Engine::for_tests();
+    e.timeline_seek(&show, key, 0.5, true);
+    for _ in 0..3 {
+        e.tick(&show, 0.05);
+    }
+    assert!(
+        e.active.iter().any(|a| a.cue_id == group),
+        "the group is open for the seek"
+    );
+    assert!(!e.has_played(group), "scrubbed: the group isn't played");
+    assert!(!e.has_played(clip), "nor its clip");
+    // Fired, it runs: played.
+    let mut e = Engine::for_tests();
+    e.fire(&show, group);
+    for _ in 0..3 {
+        e.tick(&show, 0.05);
+    }
+    assert!(e.has_played(group) && e.has_played(clip));
+}
+
+#[test]
+fn clearing_the_marks_clears_a_cue_still_playing_until_it_starts_again() {
+    let mut show = Show::default();
+    let a = wait_cue(&mut show, 600.0);
+    let mut e = Engine::for_tests();
+    e.fire(&show, a);
+    e.tick(&show, 0.1);
+    assert!(e.has_played(a));
+    e.clear_played();
+    for _ in 0..5 {
+        e.tick(&show, 0.1);
+    }
+    assert!(
+        matches!(e.status(a), CueStatus::Playing { .. }),
+        "still playing"
+    );
+    assert!(
+        !e.has_played(a),
+        "cleared, and not marked again while it plays on"
+    );
+    e.stop_all(0.0);
+    e.fire(&show, a);
+    assert!(e.has_played(a), "started again: marked");
+}

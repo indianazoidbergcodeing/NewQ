@@ -997,6 +997,14 @@ impl Engine {
         });
     }
 
+    /// Whether the run of instance `instance` is running (None: no run has
+    /// that instance).
+    pub(super) fn run_is_running(&self, instance: u64) -> Option<bool> {
+        self.runs
+            .by_instance(instance)
+            .map(|(_, r)| r.state == RunState::Running)
+    }
+
     /// Open the timeline group `g` for a seek: the group is on, with a run the
     /// seek sets and nothing of it started. Its instance, if it could be.
     fn timeline_open(&mut self, show: &Show, g: CueId) -> Option<u64> {

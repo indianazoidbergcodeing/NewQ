@@ -710,6 +710,9 @@ enum EntryAction {
 }
 
 pub struct ActiveCue {
+    /// Started held (a seek's clip, a timeline group opened for a seek): not
+    /// yet a played mark, given one when it first runs (`mark_played`).
+    unmarked: bool,
     pub instance: u64,
     pub cue_id: CueId,
     pub kind: ActiveKind,
@@ -3917,6 +3920,7 @@ impl Engine {
             pass_len: None,
             course: None,
             restart_owed: false,
+            unmarked: false,
             restart_failed: false,
             restart_tried: None,
             speed: None,
@@ -3997,12 +4001,6 @@ impl Engine {
             }
             return;
         }
-        // Played, for the cue list's mark (an audition is its own engine).
-        // One started held (a parked or scrubbed timeline's clip, a group
-        // opened for a seek) is marked once it runs (`mark_played`).
-        if !at.hold {
-            self.played.insert(id);
-        }
         // A timeline's clip: whether its clock keeps its end, and where that is;
         // one that is to loop until the clock ends it is played as a loop.
         // With the file (or words) of the variant choice in use.
@@ -4046,6 +4044,7 @@ impl Engine {
             pass_len: None,
             course: None,
             restart_owed: false,
+            unmarked: false,
             restart_failed: false,
             restart_tried: None,
             speed: None,
@@ -4751,6 +4750,17 @@ impl Engine {
         // towards a looping playlist's pass.
         if !failed && !at.part_way() && !at.hold {
             self.credit_loop(id, cue.pre_wait);
+        }
+        // Played, for the cue list's mark (an audition is its own engine),
+        // once it really started (not a file that couldn't be read). One
+        // started held (a parked or scrubbed timeline's clip, a group opened
+        // for a seek) is marked when it first runs (`mark_played`).
+        if !failed {
+            if at.hold {
+                active.unmarked = true;
+            } else {
+                self.played.insert(id);
+            }
         }
         if ok {
             if let (Some(_), Some(clip)) = (at.run, clip) {
@@ -6648,13 +6658,25 @@ impl Engine {
         self.played.contains(&id)
     }
 
-    /// Mark what runs now as played: a cue started held (a seek's clips)
-    /// once it is let go. Not a track matte's or a dip's matte.
+    /// Mark a cue started held (`ActiveCue::unmarked`) as played on its
+    /// change into running: let go, and its timeline (its run, or a group's
+    /// own) running. Once: a clear of the marks clears it too until it starts
+    /// again.
     fn mark_played(&mut self) {
-        for a in &self.active {
-            if !a.hold && !a.stopping && !a.is_matte() {
-                self.played.insert(a.cue_id);
+        let mut ran = Vec::new();
+        for (i, a) in self.active.iter().enumerate() {
+            if !a.unmarked || a.hold || a.stopping {
+                continue;
             }
+            let run = a.run.unwrap_or(a.instance);
+            if self.run_is_running(run).unwrap_or(true) {
+                ran.push(i);
+            }
+        }
+        for i in ran {
+            let a = &mut self.active[i];
+            a.unmarked = false;
+            self.played.insert(a.cue_id);
         }
     }
 
