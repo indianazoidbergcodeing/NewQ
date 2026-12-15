@@ -6,12 +6,14 @@ release page, and a release is refused if it has none.
 
 ## Unreleased
 
+## 0.52.0
+
 - **Wipes.** A picture cue can now come in by a **Wipe** (left, right, up, down or corner to
   corner), an **Iris** (opening from the middle or closing to it) or a **Clock wipe**
   (clockwise or anticlockwise), with a *Soft edge* to blur the edge. Choose one in the Time &
   loops tab or by right-clicking the cue; the wipe takes the cue's transition time and follows
   its fade curve. What it covers is wiped off by the same wipe and stops when it ends, as with a
-  crossfade; stop or fade out the incoming cue part way and what it covers goes with it. Display computers draw the same wipe at the same time. A show with a wipe still opens
+  crossfade; stop or fade out the incoming cue part way and what it covers goes with it. Display computers draw the same wipe. A show with a wipe still opens
   in NewQ 0.27.2 or later, where the cue fades in instead.
 - **Overrides: master faders.** *Window ▸ Overrides* (Ctrl+Shift+O) gives you a fader for all the
   sound and one for each audio output, with a Mute on each, and a fader for all the picture and
