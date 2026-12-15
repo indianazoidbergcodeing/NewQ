@@ -1299,6 +1299,11 @@ impl Engine {
         a.faded = false;
         a.auto_faded = false;
         a.relevel = false;
+        // (A seek's clips cut in: no wipe of its own, none taking it off.)
+        a.wipe = None;
+        a.wipe_gain = 1.0;
+        a.wipe_ended = false;
+        a.fade_base = None;
         a.live_transform = None;
         a.live_place = None;
         a.opacity = Param::new(m.motion.opacity_at(m.opacity, a.key_time()));

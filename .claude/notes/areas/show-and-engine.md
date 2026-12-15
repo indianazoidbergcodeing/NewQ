@@ -644,16 +644,22 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   cut display's tie. `Engine::tend_wiped` (each tick after the cues' loop, before the entries):
   a tie ends when its wipe is over, its wiping cue is gone, or that cue is going everywhere
   itself (a fixpoint: a second GO's end takes the first covered cue); an ended tie's screen is
-  gone (`gone_everywhere` removes the cue). Otherwise `share` = the wiping cue's
-  `fade_share()` (its opacity over its ramp's start, only for a ramp that goes down while it is
-  stopping: a dip's or a display leaving's level-holding ramp is not a fade) times that cue's
-  own share there, down the chain (depth 16). `level_on` multiplies the share in, and the voice
+  gone (`gone_everywhere` removes the cue); a tie also ends when the wiping cue is no longer on
+  that display (crossfaded off it, a live edit). Otherwise `share` = the wiping cue's
+  `fade_share()` × its exit level on that display, times that cue's own share there, down the
+  chain (depth 16). `fade_share` is its opacity over `fade_base`, the level it had when it
+  first began to fade out to stop (`fade_out_and_stop`, or `note_fade_base` for a ramp that
+  goes down while stopping: a dip's or a display leaving's level-holding ramp is not a fade),
+  0 once faded, so a second fade or the end of the ramp never brightens what it covers; a
+  covered cue fading out to stop itself (Stop all with a fade) keeps share 1, its own fade
+  being its level. Mattes are never wiped (`!is_matte()`). `timeline_carry` resets the wipe
+  fields; `wipe_gain` is 1 when no tie is left. `level_on` multiplies the share in, and the voice
   gets `wipe_gain` (all wiped: the wipes' progress from 0 dB to silence × share, the most of its
   displays; else 1) on top of its own volume, so an operator's fade or stop of a covered cue
   still works, and a held or paused wipe holds both. The stopping-and-not-ramping removal skips
   a cue under a wipe; content ending under a wipe (a film, a held still's time, after an
   automatic fade-out too) is followed once (`wipe_ended`) and held (`held`, its last frame)
-  till the ties end. Left as they are (the review's 7 and 8): a wiping cue dimmed by a fade cue
+  till the ties end, then goes from every display (`wipe_ended` drops it: no second end). Left as they are (the review's 7 and 8): a wiping cue dimmed by a fade cue
   without stopping doesn't dim what it covers; a timeline seek models no wipe (`timeline.md`).
   Also not done: a cue covered while its own wipe in runs shows its own wipe, not the inverse.
   `LayerRef::wipe` (`WipeRun::at`) → `LayerMix::wipe` (`compositor-and-displays.md`). Tests
@@ -664,6 +670,9 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   covered film ending mid-wipe holds its last frame, also one already fading itself out (real
   media); two wipes on two displays, one after the other and together; wiped off one display and
   crossfaded off the other, either order (sound fades); an operator's fade under a held wipe; a
-  fade down a chain of wipes; a level-holding ramp is not a fade; no time cuts; a pause holds it; one display of two; a playlist group starts the
+  fade down a chain of wipes; a level-holding ramp is not a fade; a film on two displays ending
+  under a wipe on one goes from both; a faded wipe's cover stays faded; a second fade-out
+  doesn't brighten it; Stop all with a fade fades it once; the wiping cue crossfaded off its
+  display takes it with it; no time cuts; a pause holds it; one display of two; a playlist group starts the
   next early and wipes over the last. `show/wipes.rs`'s tests: serde both ways, an old file and
   the default unwritten, a newer NewQ's direction/field/kind kept, the shape's own ways.

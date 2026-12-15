@@ -833,6 +833,9 @@ pub struct ActiveCue {
     /// has been told, and it holds (a film its last frame) till the wipe
     /// is over.
     wipe_ended: bool,
+    /// Its level when it first began to fade out to stop (`fade_share`):
+    /// a second fade's ramp starts lower, but the share keeps to this.
+    fade_base: Option<f32>,
     /// The instance of the group (all together) whose child this is: its brothers
     /// are not replaced or faded by its entry, since they were meant to play with it.
     together: Option<u64>,
@@ -1185,6 +1188,9 @@ impl ActiveCue {
         if self.hold {
             self.unfreeze(false);
         }
+        if self.fade_base.is_none() {
+            self.fade_base = Some(self.opacity.value);
+        }
         self.opacity.ramp_to(0.0, fade, curve);
         self.volume.ramp_to(MIN_DB, fade, curve);
         self.stopping = true;
@@ -1210,14 +1216,24 @@ impl ActiveCue {
         }
     }
     /// Whether a ramp of its levels waits for a clock that stands.
-    /// The share of its level it keeps as it fades out to stop (1 unless it
-    /// is: a ramp that goes down, not one that holds it where it is).
+    /// Note the level it began to fade out to stop from, the first time it
+    /// does (a ramp that goes down, not one that holds it where it is).
+    fn note_fade_base(&mut self) {
+        if self.fade_base.is_none()
+            && self.stopping
+            && let Some((from, to, _, _)) = self.opacity.ramp_parts()
+            && to < from
+        {
+            self.fade_base = Some(from);
+        }
+    }
+    /// The share of its level it keeps as it fades out to stop: its level
+    /// over the one it began from (0 once faded; 1 unless it is fading).
     fn fade_share(&self) -> f32 {
-        match self.opacity.ramp_parts() {
-            Some((from, to, _, _)) if self.stopping && to < from && from > 0.0 => {
-                (self.opacity.value / from).clamp(0.0, 1.0)
-            }
-            _ => 1.0,
+        match self.fade_base.filter(|_| self.stopping) {
+            Some(b) if b > 0.0 => (self.opacity.value / b).clamp(0.0, 1.0),
+            Some(_) => 0.0,
+            None => 1.0,
         }
     }
     fn levels_wait(&self, clocks: &ClockSteps) -> bool {
@@ -4012,6 +4028,7 @@ impl Engine {
             wipe: None,
             wipe_gain: 1.0,
             wipe_ended: false,
+            fade_base: None,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4139,6 +4156,7 @@ impl Engine {
             wipe: None,
             wipe_gain: 1.0,
             wipe_ended: false,
+            fade_base: None,
             together: None,
             extra_hold: 0.0,
             own_layer: false,
@@ -4904,17 +4922,9 @@ impl Engine {
     /// cue wiped off all it is on has its sound follow the wipes
     /// (`wipe_gain`), so a held or paused wipe holds it too.
     fn tend_wiped(&mut self) {
-        // Each cue's wipe's progress and the share of its level it keeps.
-        let info: HashMap<u64, (Option<f32>, f32)> = self
-            .active
-            .iter()
-            .map(|a| {
-                (
-                    a.instance,
-                    (a.wipe.as_ref().map(|w| w.progress.value), a.fade_share()),
-                )
-            })
-            .collect();
+        for a in &mut self.active {
+            a.note_fade_base();
+        }
         // The ties: (covered cue, display) -> the wiping cue.
         let mut ties: HashMap<(u64, OutputId), u64> = HashMap::new();
         for a in &self.active {
@@ -4925,16 +4935,48 @@ impl Engine {
             }
         }
         if ties.is_empty() {
+            for a in &mut self.active {
+                a.wipe_gain = 1.0;
+            }
             return;
         }
-        // Which end: their wipe over or their cue gone; then, again, those
-        // whose cue goes everywhere by that.
+        // Each cue's wipe's progress, the share of its level it keeps as it
+        // fades out (none for one fading out itself: its own fade is its
+        // level), and its level on each display it is on (its exit there).
+        struct Info {
+            progress: Option<f32>,
+            keep: f32,
+            on: HashMap<OutputId, f32>,
+        }
+        let info: HashMap<u64, Info> = self
+            .active
+            .iter()
+            .map(|a| {
+                let on = a
+                    .screens
+                    .iter()
+                    .filter(|s| !s.gone)
+                    .map(|s| (s.output, s.exit.as_ref().map_or(1.0, |p| p.value)))
+                    .collect();
+                let info = Info {
+                    progress: a.wipe.as_ref().map(|w| w.progress.value),
+                    keep: a.fade_share(),
+                    on,
+                };
+                (a.instance, info)
+            })
+            .collect();
+        // Which end: their wipe over, their wiping cue gone or no longer on
+        // that display; then, again, those whose cue goes everywhere by that.
         let mut ended: HashSet<(u64, OutputId)> = HashSet::new();
         let mut going: HashSet<u64> = HashSet::new();
         loop {
             let mut more = false;
             for (k, w) in &ties {
-                let over = info.get(w).is_none_or(|i| i.0.is_none()) || going.contains(w);
+                let over = info
+                    .get(w)
+                    .is_none_or(|i| i.progress.is_none() || !i.on.contains_key(&k.1))
+                    || going.contains(w);
                 if over && ended.insert(*k) {
                     more = true;
                 }
@@ -4953,24 +4995,30 @@ impl Engine {
                 break;
             }
         }
-        // A display's share: the wiping cue's own, times that cue's share
-        // there if a wipe is taking it off too (to a depth, against rings).
+        // A display's share: the wiping cue's level there (its fade and
+        // its exit), times that cue's share there if a wipe is taking it
+        // off too (to a depth, against rings).
         fn share(
             ties: &HashMap<(u64, OutputId), u64>,
-            info: &HashMap<u64, (Option<f32>, f32)>,
+            info: &HashMap<u64, Info>,
             of: u64,
             o: OutputId,
             depth: u32,
         ) -> f32 {
             match ties.get(&(of, o)) {
                 Some(w) if depth < 16 => {
-                    info.get(w).map_or(1.0, |i| i.1) * share(ties, info, *w, o, depth + 1)
+                    let here = info
+                        .get(w)
+                        .map_or(1.0, |i| i.keep * i.on.get(&o).copied().unwrap_or(1.0));
+                    here * share(ties, info, *w, o, depth + 1)
                 }
                 _ => 1.0,
             }
         }
         for a in &mut self.active {
             let me = a.instance;
+            // Fading out to stop itself: its own fade is its level.
+            let own_fade = a.fade_base.is_some() && a.stopping;
             let mut gain: Option<f32> = None;
             for s in a.screens.iter_mut().filter(|s| !s.gone) {
                 let Some(w) = s.wiper else {
@@ -4982,8 +5030,12 @@ impl Engine {
                     s.share = 1.0;
                     continue;
                 }
-                s.share = share(&ties, &info, me, s.output, 0);
-                let p = info.get(&w).and_then(|i| i.0).unwrap_or(1.0);
+                s.share = if own_fade {
+                    1.0
+                } else {
+                    share(&ties, &info, me, s.output, 0)
+                };
+                let p = info.get(&w).and_then(|i| i.progress).unwrap_or(1.0);
                 let g = db_to_gain(Curve::Linear.value(0.0, MIN_DB, f64::from(p), true)) * s.share;
                 gain = Some(gain.map_or(g, |x: f32| x.max(g)));
             }
@@ -5061,7 +5113,14 @@ impl Engine {
                     // What was there before it, as a crossfade's (one partly
                     // wiped off already is not stopping: its other displays
                     // can be wiped too).
-                    if o.instance < instance && replaced(o) && !o.stopping && !brother(o) {
+                    // A dip's matte is no picture to wipe off: its reveal
+                    // fades it.
+                    if o.instance < instance
+                        && replaced(o)
+                        && !o.stopping
+                        && !brother(o)
+                        && !o.is_matte()
+                    {
                         o.wiped_from(&here, instance, curve, run);
                     }
                 }
@@ -6033,6 +6092,11 @@ impl Engine {
             let under_wipe = a.under_wipe();
             if a.wipe_ended && under_wipe {
                 return true;
+            }
+            // Its wipes over (here or on another display): it ended then, and
+            // was said to (never held on, frozen, where nothing wipes it).
+            if a.wipe_ended {
+                return false;
             }
             // (One a wipe takes off goes when the wipe does: `tend_wiped`.)
             if a.stopping && !a.opacity.ramping() && !a.volume.ramping() && !under_wipe {
