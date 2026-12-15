@@ -5214,9 +5214,6 @@ impl Engine {
         // What the engine does to itself while it ticks is never an input to
         // be caught by a show network's gate (`engine/net.rs`).
         self.enter();
-        // The masters glide on by the time that passed, paused or not
-        // (`engine/masters.rs`), before the voices are given their gains.
-        self.masters.tick(dt);
         // The mixer knows the show's buses before this tick gets anything ready.
         self.sync_mixing(show);
         // Slices put right as a show network's primary's that couldn't start

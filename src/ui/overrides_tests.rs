@@ -42,6 +42,7 @@ impl Win {
         let mut out = self.ctx.run_ui(input, |ui| draw(ui, show, e, st));
         out.textures_delta.clear();
         // The engine's masters glide on, as the app ticks it between frames.
+        self.e.masters_glide(1.0 / 60.0);
         self.e.tick(show, 1.0 / 60.0);
     }
 

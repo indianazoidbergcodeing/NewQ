@@ -1,8 +1,8 @@
 //! The override controls' masters in the engine (`crate::masters`): set by
 //! the operator (the Overrides panel, OSC, a MIDI fader) on this computer or
-//! a show network's primary, taken from the primary on a follower; ticked at
-//! the top of `tick` by the time that passed (a paused show's masters move
-//! too); the sound ones multiplied into each voice's gain each tick (and its
+//! a show network's primary, taken from the primary on a follower; glided by
+//! the app with this computer's own time (`masters_glide`, never the shared
+//! clock's; a paused show's masters move too); the sound ones multiplied into each voice's gain each tick (and its
 //! first, `master_gain`), the picture ones read by the app, which covers each
 //! display with black at `1 - display_master` (`app.rs`).
 //!
@@ -45,9 +45,18 @@ impl Engine {
         self.masters.clear();
     }
 
-    /// A master is gliding (or ended at the last tick): draw again.
-    pub fn masters_moving(&self) -> bool {
-        self.masters.moving()
+    /// Move the masters' glides on by `dt` seconds of this computer's own
+    /// time (the app, each pass, whatever plays or is paused). Never by a
+    /// shared clock (R21): a follower's shared time put right backwards
+    /// would hold a blackout, forwards make it jump. Not done by `tick`.
+    pub fn masters_glide(&mut self, dt: f64) {
+        self.masters.tick(dt);
+    }
+
+    /// A master is gliding, or moved since the last ask (so the last step
+    /// of a glide is always drawn): draw again.
+    pub fn masters_moving(&mut self) -> bool {
+        self.masters.take_moving()
     }
 
     /// The masters away from normal, by their setting (the status bar).
@@ -122,7 +131,11 @@ impl SoundMasters {
     /// What voice `vo` of a cue playing on `own` (its media's audio output)
     /// is multiplied by: a voice on a bus by the bus's output as it was when
     /// it was made (`Voice::bus`), else the cue's, else the first.
-    pub(super) fn of(&self, vo: &crate::media::audio::Voice, own: Option<crate::show::AudioOutputId>) -> f32 {
+    pub(super) fn of(
+        &self,
+        vo: &crate::media::audio::Voice,
+        own: Option<crate::show::AudioOutputId>,
+    ) -> f32 {
         if !self.on {
             return 1.0;
         }

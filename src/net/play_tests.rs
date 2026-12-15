@@ -903,6 +903,8 @@ impl World {
         let local = n.clock.local(now);
         let dt = n.last_local.map_or(0.0, |l| local - l);
         n.last_local = Some(local);
+        // The masters glide by this computer's own clock, as the app does.
+        n.engine.masters_glide(dt);
         let mut outs = Vec::new();
         if let Some(l) = n.leader.as_mut() {
             // Its own clock, or the one it carried on.

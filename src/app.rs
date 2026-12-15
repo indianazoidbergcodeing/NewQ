@@ -7816,7 +7816,7 @@ mod tests {
         let canvas = show.add_display();
         let mut e = Engine::for_tests();
         e.set_master(Master::Picture, Some(0.5), None);
-        e.tick(&show, RAMP);
+        e.masters_glide(RAMP);
         let black = layer(&gpu, &[0u8, 0, 0, 255].repeat((W * H) as usize));
         let white = vec![255u8; (W * H * 4) as usize];
         let covered = |base: OutputLayer, level: f32| {
@@ -7848,7 +7848,7 @@ mod tests {
         let v = shown(&e);
         assert!((v - 128).abs() <= 8, "once, not twice: {v}");
         e.set_master(Master::Display(projector), Some(0.5), None);
-        e.tick(&show, RAMP);
+        e.masters_glide(RAMP);
         let v = shown(&e);
         assert!((v - 64).abs() <= 8, "and its own on top: {v}");
     }

@@ -61,7 +61,7 @@ fn a_change_glides_there_over_the_ramp_and_never_jumps() {
     h.set(Master::Picture, Some(0.0), None);
     h.tick(RAMP / 2.0);
     assert!((h.now(Master::Picture) - 0.5).abs() < 1e-4);
-    assert!(h.moving());
+    assert!(h.gliding());
 }
 
 #[test]
@@ -78,8 +78,10 @@ fn a_change_mid_glide_sets_off_from_where_it_is() {
     m.tick(RAMP);
     assert_eq!(m.now(Master::Display(OutputId(1))), 1.0);
     // At normal and still: let go, and nothing more moves.
+    // Where it ended is drawn once, then nothing more moves.
+    assert!(m.take_moving());
     m.tick(0.01);
-    assert!(!m.moving());
+    assert!(!m.take_moving());
     assert!(m.away().is_empty());
 }
 
@@ -210,6 +212,6 @@ fn the_warning_names_what_is_away_and_is_none_at_normal() {
     // once though the sound is still coming up.
     m.reset(Master::Sound);
     m.reset(Master::Display(OutputId(1)));
-    assert!(m.moving() || m.away().is_empty());
+    assert!(m.gliding() && m.away().is_empty());
     assert_eq!(warning(&show, &m.away(), "x"), None);
 }

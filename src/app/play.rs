@@ -147,6 +147,9 @@ fn followers(v: &NetView) -> Vec<NodeId> {
 impl App {
     /// The engine's tick, by the shared clock while in a show network.
     pub(super) fn play_tick(&mut self, dt: f64) {
+        // The masters glide by this computer's own time, before the engine
+        // gives the voices their gains (never by the shared clock: R21).
+        self.engine.masters_glide(dt);
         let mode = mode_of(&self.ui.net);
         if mode != self.play.mode {
             self.play_switch(mode);

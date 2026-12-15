@@ -210,8 +210,8 @@ pub struct Masters {
     entries: Vec<Entry>,
     /// Bumped at every change of a setting (the network sends then).
     mark: u64,
-    /// Some multiplier moved at the last tick (so one more picture is drawn
-    /// with where it ended).
+    /// Some multiplier moved since `take_moving` last looked (so the picture
+    /// where it ended is drawn).
     moved: bool,
 }
 
@@ -285,19 +285,23 @@ impl Masters {
     /// it out (`warning`).
     pub fn tick(&mut self, dt: f64) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        let mut moved = false;
         for e in &mut self.entries {
-            moved |= e.glide.step(dt);
+            self.moved |= e.glide.step(dt);
         }
         self.entries
             .retain(|e| !(e.glide.settled() && e.fader == e.master.normal()));
-        self.moved = moved;
     }
 
-    /// A glide is under way (or ended at the last tick): the outputs are
-    /// drawn again and the loop keeps ticking.
-    pub fn moving(&self) -> bool {
-        self.moved || self.entries.iter().any(|e| !e.glide.settled())
+    /// A glide is under way, or one moved since the last ask (however many
+    /// glide steps came between, so where it ended is drawn): the outputs
+    /// are drawn again and the loop keeps ticking.
+    pub fn take_moving(&mut self) -> bool {
+        std::mem::take(&mut self.moved) || self.gliding()
+    }
+
+    /// A glide is under way.
+    pub fn gliding(&self) -> bool {
+        self.entries.iter().any(|e| !e.glide.settled())
     }
 
     /// Some sound master is away from normal or gliding.
