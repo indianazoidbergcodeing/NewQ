@@ -176,3 +176,38 @@ fn a_cue_got_ready_before_the_mute_is_silent_from_its_first_buffer() {
     let p = peaks(&show, &mut e, &mut card, 20);
     assert!(p.iter().all(|p| *p < 1e-4), "{p:?}");
 }
+
+/// A voice is given its gain (the masters' with it) before it is let go:
+/// a device callback in between would otherwise play a buffer at the gain
+/// it was made with (fired at normal, muted while its sound got ready).
+#[test]
+fn a_voice_is_let_go_at_its_gain_with_the_masters() {
+    let Some((show, mut e, _card, id)) = tone() else {
+        return;
+    };
+    e.fire(&show, id);
+    // Its sound made (at full) at the first tick, then decoded, not yet let
+    // go (a tick lets a sound go once it is ready).
+    let began = std::time::Instant::now();
+    while !e.active.iter().any(|a| a.cue_id == id && a.voice().is_some()) {
+        assert!(began.elapsed().as_secs() < 30, "never made");
+        e.tick(&show, 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let made = e.active.iter().find(|a| a.cue_id == id).unwrap();
+    assert!(!made.started, "made, not let go yet");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    e.set_master(Master::Sound, None, Some(true));
+    let began = std::time::Instant::now();
+    let at = loop {
+        // (The first tick takes the mute's whole glide.)
+        e.tick(&show, 1.0);
+        let a = e.active.iter().find(|a| a.cue_id == id).expect("playing");
+        if let Some(g) = a.voice().and_then(|v| v.gain_at_start()) {
+            break g;
+        }
+        assert!(began.elapsed().as_secs() < 30, "never let go");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(at, 0.0);
+}

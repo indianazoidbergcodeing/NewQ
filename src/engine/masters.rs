@@ -12,7 +12,7 @@
 
 use super::Engine;
 use crate::masters::{Master, MasterNow};
-use crate::show::{MediaCue, OutputId, Show};
+use crate::show::{MediaCue, OutputId};
 use std::collections::HashMap;
 
 impl Engine {
@@ -92,28 +92,44 @@ impl Engine {
             .sound_gain(out.or_else(|| self.audio.first_output()))
     }
 
-    /// Each playing cue's sound master gain, by instance; empty while every
-    /// sound master is at normal and still. A voice on a bus plays on the
-    /// bus's output as it was when it was made (`Voice::bus`).
-    pub(super) fn sound_masters(&self, show: &Show) -> HashMap<u64, f32> {
+    /// The sound masters as they are this tick, to work out a voice's gain
+    /// when it is set (`SoundMasters::of`), whatever voice is there then
+    /// (one a seek or a take-up made during the tick too).
+    pub(super) fn sound_masters(&self) -> SoundMasters {
         if !self.masters.moves_sound() {
-            return HashMap::new();
+            return SoundMasters::default();
         }
-        self.active
-            .iter()
-            .filter_map(|a| {
-                let vo = a.voice()?;
-                let media = show.cue(a.cue_id).and_then(|c| c.kind.media());
-                let out = match vo.bus() {
-                    Some(b) => self.audio.sound_output(None, Some(b)),
-                    None => media.and_then(|m| m.audio_output),
-                };
-                Some((
-                    a.instance,
-                    self.masters
-                        .sound_gain(out.or_else(|| self.audio.first_output())),
-                ))
-            })
-            .collect()
+        SoundMasters {
+            on: true,
+            masters: self.masters.clone(),
+            buses: self.audio.bus_outputs(),
+            first: self.audio.first_output(),
+        }
+    }
+}
+
+/// The sound masters of one tick (`Engine::sound_masters`). All at normal
+/// (`on` false): every gain is 1.
+#[derive(Default)]
+pub(super) struct SoundMasters {
+    on: bool,
+    masters: crate::masters::Masters,
+    buses: HashMap<crate::show::BusId, Option<crate::show::AudioOutputId>>,
+    first: Option<crate::show::AudioOutputId>,
+}
+
+impl SoundMasters {
+    /// What voice `vo` of a cue playing on `own` (its media's audio output)
+    /// is multiplied by: a voice on a bus by the bus's output as it was when
+    /// it was made (`Voice::bus`), else the cue's, else the first.
+    pub(super) fn of(&self, vo: &crate::media::audio::Voice, own: Option<crate::show::AudioOutputId>) -> f32 {
+        if !self.on {
+            return 1.0;
+        }
+        let out = match vo.bus() {
+            Some(b) => self.buses.get(&b).copied().flatten(),
+            None => own,
+        };
+        self.masters.sound_gain(out.or(self.first))
     }
 }

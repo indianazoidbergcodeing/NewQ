@@ -5412,7 +5412,7 @@ impl Engine {
         let outside = &self.outside;
         // What the sound masters multiply each cue's sound by (none while
         // they are all at normal).
-        let sound_masters = self.sound_masters(show);
+        let sound_masters = self.sound_masters();
         let mix_now = Instant::now();
         let mut mask_said: Vec<String> = Vec::new();
         self.active.retain_mut(|a| {
@@ -5434,6 +5434,19 @@ impl Engine {
             }
             let cue = show.cue(a.cue_id);
             let media = cue.and_then(|c| c.kind.media()).filter(|_| !a.is_matte());
+            // A voice's gain now: its cue's level times the sound masters on
+            // its output, worked out from the voice that is there when it is
+            // set (a seek or take-up can make one during this tick), and set
+            // before any voice is let go (`set_paused(false)`), so its first
+            // buffer is at it.
+            let own_output = media.and_then(|m| m.audio_output);
+            let gain_of = |a: &ActiveCue, vo: &crate::media::audio::Voice| {
+                if a.live_frozen {
+                    0.0
+                } else {
+                    db_to_gain(a.volume.value) * a.wipe_gain * sound_masters.of(vo, own_output)
+                }
+            };
             // A timeline's clip whose end its clock keeps: how long the clock has
             // to go to it. Content that runs out sooner holds (`RunOut::Hold`, or
             // `Loop` for one not played as a loop) rather than ends; a still's or
@@ -5472,7 +5485,7 @@ impl Engine {
                 a.age += dt;
             }
             let was_seeking = a.seeking.is_some();
-            let seek_note = apply_seek(a, paused);
+            let seek_note = apply_seek(a, paused, &|vo| sound_masters.of(vo, own_output));
             if was_seeking && a.seeking.is_none() {
                 seeks_done.set(seeks_done.get() + 1);
             }
@@ -5511,12 +5524,19 @@ impl Engine {
                                     cue.map(|c| c.number.as_str()).unwrap_or("?")
                                 ));
                             }
+                            let level = if a.live_frozen {
+                                0.0
+                            } else {
+                                db_to_gain(a.volume.value)
+                            };
                             if let Some(vo) = &v.voice {
                                 vo.set_lead(audio_lead);
+                                vo.set_gain(level * sound_masters.of(vo, own_output));
                                 vo.set_paused(voice_paused);
                             }
                             // A live source's sound plays from now (`live`).
                             if let Some(vo) = v.player.sound() {
+                                vo.set_gain(level * sound_masters.of(vo, own_output));
                                 vo.set_paused(voice_paused);
                             }
                         } else if v.player.finished() {
@@ -5786,6 +5806,12 @@ impl Engine {
                     if !a.started && vo.ready() {
                         a.started = true;
                         vo.set_lead(audio_lead);
+                        let level = if a.live_frozen {
+                            0.0
+                        } else {
+                            db_to_gain(a.volume.value)
+                        };
+                        vo.set_gain(level * sound_masters.of(vo, own_output));
                         vo.set_paused(voice_paused);
                     }
                     if a.started {
@@ -6070,15 +6096,9 @@ impl Engine {
             }
 
             // A frozen live sound is muted, its input let go meanwhile.
-            let gain = if a.live_frozen {
-                0.0
-            } else {
-                db_to_gain(a.volume.value)
-                    * a.wipe_gain
-                    * sound_masters.get(&a.instance).copied().unwrap_or(1.0)
-            };
+            let gain = a.voice().map(|vo| gain_of(a, vo));
             let device_lost = a.voice().and_then(|vo| {
-                vo.set_gain(gain);
+                vo.set_gain(gain.unwrap_or(0.0));
                 vo.device_lost()
             });
             if let Some(why) = device_lost
@@ -7241,7 +7261,19 @@ fn draw_text_on_thread(
 
 /// Switch a cue to its new decoders once they have something to show. Says
 /// so if it had to leave the sound out.
-fn apply_seek(a: &mut ActiveCue, paused: bool) -> Option<&'static str> {
+/// `master_of`: what the sound masters multiply a voice by now; each voice it
+/// brings in is given its gain (the cue's level times that) before it is let
+/// go, so its first buffer is at it.
+fn apply_seek(
+    a: &mut ActiveCue,
+    paused: bool,
+    master_of: &dyn Fn(&crate::media::audio::Voice) -> f32,
+) -> Option<&'static str> {
+    let level = if a.live_frozen {
+        0.0
+    } else {
+        db_to_gain(a.volume.value)
+    };
     let s = a.seeking.as_mut()?;
     // One that keeps its time (a file taken up from its card, slices put
     // right) comes in only once the cue's time has reached where its
@@ -7341,6 +7373,7 @@ fn apply_seek(a: &mut ActiveCue, paused: bool) -> Option<&'static str> {
             ActiveKind::Wait if s.voice.is_some() => {
                 let voice = s.voice.take()?;
                 voice.set_lead(lead);
+                voice.set_gain(level * master_of(&voice));
                 voice.set_paused(paused);
                 a.kind = ActiveKind::Audio(voice);
             }
@@ -7356,12 +7389,14 @@ fn apply_seek(a: &mut ActiveCue, paused: bool) -> Option<&'static str> {
             v.spawned_at = s.spawned_at;
             if let Some(vo) = &v.voice {
                 vo.set_lead(lead);
+                vo.set_gain(level * master_of(vo));
                 vo.set_paused(paused);
             }
         }
         ActiveKind::Audio(vo) => {
             if let Some(new) = s.voice {
                 new.set_lead(lead);
+                new.set_gain(level * master_of(&new));
                 new.set_paused(paused);
                 *vo = new;
             }

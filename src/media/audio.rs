@@ -176,6 +176,11 @@ struct VoiceShared {
     /// engine set by then (not the one it was made with, ahead of GO: a
     /// master muted between the two must not be heard for a buffer).
     sounded: AtomicBool,
+    /// For the tests: `Voice::gain_at_start`, once recorded.
+    #[cfg(test)]
+    gain_at_start: AtomicU32,
+    #[cfg(test)]
+    gain_recorded: AtomicBool,
 }
 
 struct MixVoice {
@@ -1157,6 +1162,11 @@ impl AudioOut {
     /// A processed output's numbers, while the mixer has it.
     pub fn output_shared(&self, id: AudioOutputId) -> Option<&Arc<StripShared>> {
         self.out_shared.get(&id)
+    }
+
+    /// The output each bus plays on (None: the show has none).
+    pub fn bus_outputs(&self) -> HashMap<BusId, Option<AudioOutputId>> {
+        self.bus_outputs.clone()
     }
 
     /// The show's first audio output (where a cue given none plays).
@@ -2439,7 +2449,25 @@ impl Voice {
         if paused && self.shared.live.load(Ordering::Relaxed) {
             self.shared.flush.store(true, Ordering::Relaxed);
         }
+        // (For the tests: the gain it had when it was first let go, which a
+        // device callback could mix at once.)
+        #[cfg(test)]
+        if !paused && !self.shared.gain_recorded.swap(true, Ordering::Relaxed) {
+            self.shared.gain_at_start.store(
+                self.shared.gain_bits.load(Ordering::Relaxed),
+                Ordering::Relaxed,
+            );
+        }
         self.shared.paused.store(paused, Ordering::Relaxed);
+    }
+    /// The gain it had when it was first let go (`set_paused(false)`), for
+    /// the tests; None before.
+    #[cfg(test)]
+    pub fn gain_at_start(&self) -> Option<f32> {
+        self.shared
+            .gain_recorded
+            .load(Ordering::Relaxed)
+            .then(|| f32::from_bits(self.shared.gain_at_start.load(Ordering::Relaxed)))
     }
     /// Hold the sound back by `secs`: the voice plays that much silence first.
     /// Call before the voice is first unpaused.
