@@ -460,7 +460,7 @@ fn remote_masters_take_a_place_first_a_huge_level_and_wait_for_test_mode() {
     show.outputs[0].name = "2".into();
     let mut e = Engine::for_tests();
     let mut st = UiState::default();
-    let mut run = |show: &mut Show, e: &mut Engine, st: &mut UiState, a: &str, v: f64| {
+    let run = |show: &mut Show, e: &mut Engine, st: &mut UiState, a: &str, v: f64| {
         let cmd = osc_command(a, Some(&OscValue::Number(v))).unwrap();
         crate::ui::run_remote(cmd, show, e, st);
     };
