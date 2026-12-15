@@ -28,10 +28,14 @@ pub(super) fn masters_of(show: &Show) -> (Vec<Master>, Vec<Master>) {
 pub(super) fn remote(
     show: &Show,
     engine: &mut Engine,
+    st: &UiState,
     which: &MasterRef,
     does: &MasterDo,
 ) -> Result<(), String> {
     let m = crate::masters::find(show, which)?;
+    if st.test_locked {
+        return Err("Test Mode is running: the masters wait until it ends".into());
+    }
     if engine.net_follows() {
         return Err("a display computer's masters are the primary's".into());
     }
@@ -56,10 +60,15 @@ pub(super) fn remote(
 pub(super) fn chip(show: &Show, engine: &Engine) -> Option<StatusChip> {
     let away = engine.masters_away();
     let (short, full) = crate::masters::warning(show, &away, &settings::OVERRIDES_ITEM.path())?;
-    let black = away
-        .iter()
-        .filter(|n| n.master.in_show(show))
-        .any(|n| n.fader.off || (!n.master.is_sound() && n.fader.level <= 0.0));
+    let black = away.iter().filter(|n| n.master.in_show(show)).any(|n| {
+        // Muted, black, or a level at nothing: as serious as a mute.
+        n.fader.off
+            || if n.master.is_sound() {
+                n.fader.level <= LEAST_DB
+            } else {
+                n.fader.level <= 0.0
+            }
+    });
     let level = if black {
         theme::Level::Error
     } else {

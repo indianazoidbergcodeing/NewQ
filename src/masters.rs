@@ -369,8 +369,9 @@ impl Masters {
 }
 
 /// The master a remote names: an audio output or a display by its place in
-/// the show's list from 1, else by its name (any case; `_` for a space, as
-/// an OSC address can't hold one).
+/// the show's list from 1 (a display called "2" is reached by its place
+/// first), else by its name (any case; `_` for a space, as an OSC address
+/// can't hold one).
 pub fn find(show: &Show, which: &MasterRef) -> Result<Master, String> {
     fn pick<T>(
         list: &[T],
@@ -378,17 +379,17 @@ pub fn find(show: &Show, which: &MasterRef) -> Result<Master, String> {
         named: &str,
         what: &str,
     ) -> Result<usize, String> {
+        // A place in the list first (as the README says), then the name as
+        // written, then trimmed, then with `_` for a space.
         let n = named.trim();
-        let spaced = n.replace('_', " ");
         let by_name = |s: &str| list.iter().position(|o| name(o).eq_ignore_ascii_case(s));
-        by_name(n)
-            .or_else(|| by_name(&spaced))
-            .or_else(|| {
-                n.parse::<usize>()
-                    .ok()
-                    .filter(|k| (1..=list.len()).contains(k))
-                    .map(|k| k - 1)
-            })
+        n.parse::<usize>()
+            .ok()
+            .filter(|k| (1..=list.len()).contains(k))
+            .map(|k| k - 1)
+            .or_else(|| by_name(named))
+            .or_else(|| by_name(n))
+            .or_else(|| by_name(&n.replace('_', " ")))
             .ok_or_else(|| format!("there is no {what} {n:?}"))
     }
     Ok(match which {

@@ -115,6 +115,7 @@ pub fn set(
 /// and controller set their cues. Returns what to say, if anything (a fader
 /// whose cue is missing says so once per move, which the log's repeat filter
 /// folds).
+#[cfg(test)]
 pub fn midi_cc(
     show: &mut Show,
     engine: &mut Engine,
@@ -122,6 +123,19 @@ pub fn midi_cc(
     cc: u8,
     value: u8,
     may_edit: bool,
+    told: &mut Said,
+) -> Vec<String> {
+    midi_cc_with(show, engine, (channel, cc, value), may_edit, true, told)
+}
+
+/// `midi_cc`; `masters`: a fader given a master may move it (not while Test
+/// Mode runs, as the Overrides panel is greyed then).
+pub fn midi_cc_with(
+    show: &mut Show,
+    engine: &mut Engine,
+    (channel, cc, value): (u8, u8, u8),
+    may_edit: bool,
+    masters: bool,
     told: &mut Said,
 ) -> Vec<String> {
     let mut said = Vec::new();
@@ -135,7 +149,9 @@ pub fn midi_cc(
     for f in faders {
         // A fader given a master moves it (never a show edit), not a cue.
         if !f.master.trim().is_empty() {
-            let Some(v) = f.value_at(value) else { continue };
+            let Some(v) = f.value_at(value).filter(|_| masters) else {
+                continue;
+            };
             let found = crate::remote::MasterRef::parse(&f.master)
                 .ok_or_else(|| format!("{:?} is no master this NewQ knows", f.master))
                 .and_then(|r| crate::masters::find(show, &r));
@@ -272,7 +288,9 @@ pub fn midi_command(
     }
     let edit = crate::qlab::run::may_edit(st);
     st.outside_said.for_show(st.show_epoch);
-    for said in midi_cc(show, engine, channel, cc, value, edit, &mut st.outside_said) {
+    let masters = !st.test_locked;
+    let told = &mut st.outside_said;
+    for said in midi_cc_with(show, engine, (channel, cc, value), edit, masters, told) {
         engine.log(said);
     }
 }

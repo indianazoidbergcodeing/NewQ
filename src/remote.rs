@@ -107,11 +107,15 @@ impl MasterRef {
     /// As a MIDI fader keeps it (`MidiFader::master`): `sound`, `picture`,
     /// `output/<name or place>`, `display/<name or place>`. None for
     /// anything else (a later NewQ's: the fader moves nothing).
+    /// The name after the `/` is kept as written, spaces at its ends and
+    /// all (a display may be called " Main"); `masters::find` tries it as
+    /// written before trimmed.
     pub fn parse(text: &str) -> Option<MasterRef> {
-        let t = text.trim();
-        let (kind, rest) = t.split_once('/').unwrap_or((t, ""));
-        let rest = rest.trim();
-        match (kind.to_ascii_lowercase().as_str(), rest.is_empty()) {
+        let (kind, rest) = text.split_once('/').unwrap_or((text, ""));
+        match (
+            kind.trim().to_ascii_lowercase().as_str(),
+            rest.trim().is_empty(),
+        ) {
             ("sound", true) => Some(MasterRef::Sound),
             ("picture", true) => Some(MasterRef::Picture),
             ("output", false) => Some(MasterRef::Output(rest.to_string())),
@@ -334,7 +338,13 @@ fn master_command(parts: &[&str], words: &[&str], arg: Option<&OscValue>) -> Opt
     };
     let sound = matches!(which, MasterRef::Sound | MasterRef::Output(_));
     let does = match verb {
-        [] => MasterDo::Level(arg?.number().filter(|n| n.is_finite())? as f32),
+        // (A huge number is the fader's end, not dropped: kept within any
+        // master's limits before it is made an f32.)
+        [] => MasterDo::Level(
+            arg?.number()
+                .filter(|n| n.is_finite())?
+                .clamp(-1_000.0, 1_000.0) as f32,
+        ),
         ["mute"] if sound => MasterDo::Off(arg.and_then(OscValue::number).map(|n| n != 0.0)),
         ["black"] if !sound => MasterDo::Off(arg.and_then(OscValue::number).map(|n| n != 0.0)),
         ["reset"] => MasterDo::Reset,

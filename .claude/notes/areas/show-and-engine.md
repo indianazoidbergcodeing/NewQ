@@ -693,10 +693,16 @@ See also: `remote.md` holds the one line on `src/text.rs` (text cue rendering), 
   listed set, the rest reset)), `MasterNow` (the wire form), `find(show, &remote::MasterRef)`
   (place from 1 or name, any case, `_` for a space), `warning(show, away, panel_pointer)`. Every
   change glides linearly in the multiplier (gain or brightness) from where it is over `RAMP`
-  (0.25 s), on each computer by its own clock. Engine: `masters.tick(show, dt)` first in `tick`
-  (real dt: a paused show's masters move); `sound_masters` (per instance, empty while no sound
-  master is away or gliding; a voice on a bus by `Voice::bus`'s output, else the cue's, else
-  `AudioOut::first_output`) multiplies the per-tick `set_gain`, and `master_gain` the first gain
+  (0.25 s), on each computer by its own clock: **never in `tick`**, but by
+  `Engine::masters_glide(dt)`, which the app's `play_tick` calls first with its own pass's dt
+  (so a follower's shared time put right neither holds nor jumps a glide; a paused show's
+  masters move); `take_moving` ORs every step since it was last asked (the end is drawn).
+  `sound_masters()` is a snapshot of the tick (`SoundMasters::of(voice, own_output)`: a voice on
+  a bus by `Voice::bus`'s output, else the cue's, else `AudioOut::first_output`), worked out from
+  the voice there when its gain is set, and every start (`tick_inner`'s Video and Audio starts,
+  `apply_seek`'s seeks and take-ups) sets the gain **before** `set_paused(false)`
+  (`a_voice_is_let_go_at_its_gain_with_the_masters` records it, `Voice::gain_at_start`); it
+  multiplies the per-tick `set_gain`, and `master_gain` the first gain
   of a voice made (`prepare_*`, `engine/live.rs`); and the mixer starts a voice's first buffer
   at the gain set by then (`VoiceShared::sounded` in `mix_voice`; before, it ramped from the gain
   it was made with), so a cue got ready at normal, then muted, then fired is silent from its

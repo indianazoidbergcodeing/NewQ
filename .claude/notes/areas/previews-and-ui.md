@@ -557,9 +557,15 @@ mixer's load, `media-and-streams.md`'s area).
   Status bar: `overrides::chip` is pushed first, `kept` and `noted("overrides_warning")`, so
   `plan_chips` always draws it; Error for a mute or black, else Warning; by the settings, not
   the glide. The picture: `app.rs` puts `master_cover` (the app's one black texture,
-  `App::black`, dropped by `forget_pictures`) at `1 - display_master` on top of each display's
-  layers before the 3D stage's pictures, streams, MPCDI content and previews take them; cards,
-  line-up crosses and alignment are added later and stay bright. Pixel-tested on the plain
+  `App::black_texture`, dropped by `forget_pictures`) at `1 - cover_level` right over each
+  display's picture layers, before the frame-rate label and the test patterns (never dimmed: a
+  line-up in a blackout) and before the 3D stage's pictures, streams, MPCDI content and previews
+  take them; cards, line-up crosses and alignment are added later and stay bright.
+  `cover_level(engine, id, source, composed)`: a display made of other displays' pictures (a
+  mapped projector's, one showing the 3D stage) takes only its own `Display(id)` master (theirs
+  are in their pictures); `update_streams` covers a mapped display's `MapUse::Stream` frame with
+  it too. Test `a_mapped_display_takes_the_picture_master_once` (the map stood in for by a
+  texture of the canvas's covered picture). Pixel-tested on the plain
   composite only (lavapipe); a mapped projector's and an MPCDI display's cover is by the code
   path (their frames are drawn into textures the list shows), not pixel-tested. `playing` includes
   `masters_moving`. Tests: `ui/overrides_tests.rs` (both interfaces by mouse at 1280×760:

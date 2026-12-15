@@ -213,11 +213,13 @@ is a piece of a longer entry that covered several areas.
   `/newq/master/output|display/<n>[/…]` (`remote::master_command`; no verb: the level from the
   argument; `mute`/`black` 1 or 0, none turns it over; `/mute` only for sound, `/black` only for
   picture) → `Command::Master { which: MasterRef, does: MasterDo }` → `ui::run_remote` →
-  `overrides::remote` (`masters::find`: place from 1, else name, any case, `_` a space; a
-  follower refuses). `qlab::ask` falls through to it. MIDI: `MidiFader::master` (`sound`,
+  `overrides::remote` (`masters::find`: place from 1 first, else the name as written, trimmed,
+  then `_` for a space; a follower and `test_locked` refuse; a level is clamped to ±1000 before
+  it is made an f32). `qlab::ask` falls through to it. MIDI: `MidiFader::master` (`sound`,
   `picture`, `output/<name>`, `display/<name>`; `MasterRef::parse`/`text`; serde default,
   unwritten when empty: an older NewQ reads a fader with no cue, which moves nothing) is handled
-  in `outside::midi_cc` before the blank-cue skip: `value_at` (the fader's target set to Level or
+  in `outside::midi_cc_with` (`masters` false under `test_locked`) before the blank-cue skip;
+  `MasterRef::parse` keeps the name's own spaces: `value_at` (the fader's target set to Level or
   Opacity by the MIDI page's *Moves* combo) to `Engine::set_master`; a master the show lacks is
   said once (`Said::missing`). Tests: `ui/overrides_tests.rs`
   `osc_moves_each_master_by_place_or_name`, `outside/tests.rs`

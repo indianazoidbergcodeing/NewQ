@@ -446,3 +446,75 @@ fn osc_moves_each_master_by_place_or_name() {
     );
     assert_eq!(serde_json::to_string(&show).unwrap(), before);
 }
+
+/// After review: a place comes before a name, a huge level is the fader's
+/// end (not dropped), nothing moves while Test Mode runs (OSC or MIDI), a
+/// sound master at silence warns as a mute does, and a name keeps the spaces
+/// at its ends.
+#[test]
+fn remote_masters_take_a_place_first_a_huge_level_and_wait_for_test_mode() {
+    use crate::masters::{LEAST_DB, MOST_DB};
+    use crate::remote::{MasterRef, OscValue, osc_command};
+    let mut show = a_show();
+    let second = show.add_display();
+    show.outputs[0].name = "2".into();
+    let mut e = Engine::for_tests();
+    let mut st = UiState::default();
+    let mut run = |show: &mut Show, e: &mut Engine, st: &mut UiState, a: &str, v: f64| {
+        let cmd = osc_command(a, Some(&OscValue::Number(v))).unwrap();
+        crate::ui::run_remote(cmd, show, e, st);
+    };
+    run(
+        &mut show,
+        &mut e,
+        &mut st,
+        "/newq/master/display/2/black",
+        1.0,
+    );
+    assert!(
+        e.master(Master::Display(second)).off,
+        "the second in the list"
+    );
+    run(&mut show, &mut e, &mut st, "/newq/master/sound", 1e40);
+    assert_eq!(e.master(Master::Sound).level, MOST_DB);
+    run(&mut show, &mut e, &mut st, "/newq/master/sound", -1e40);
+    assert_eq!(e.master(Master::Sound).level, LEAST_DB);
+    let (news, _) = crate::ui::status_chips(&show, &e, &st);
+    let chip = news
+        .iter()
+        .find(|c| c.short.starts_with("Overrides"))
+        .unwrap();
+    assert_eq!(
+        chip.level,
+        super::super::theme::Level::Error,
+        "silence warns as a mute"
+    );
+    // Test Mode: neither OSC nor a MIDI fader moves a master.
+    st.test_locked = true;
+    run(&mut show, &mut e, &mut st, "/newq/master/picture", 0.2);
+    assert_eq!(e.master(Master::Picture), Master::Picture.normal());
+    assert!(e.messages.iter().any(|(_, m)| m.contains("Test Mode")));
+    let mut f = crate::show::MidiFader::new(crate::show::ValueTarget::Opacity);
+    f.master = "picture".into();
+    show.remote.midi_faders = vec![f];
+    let said = crate::outside::midi_cc_with(
+        &mut show,
+        &mut e,
+        (0, 0, 10),
+        false,
+        !st.test_locked,
+        &mut crate::outside::Said::default(),
+    );
+    assert!(said.is_empty());
+    assert_eq!(e.master(Master::Picture), Master::Picture.normal());
+    // A name with spaces at its ends is kept, and found as written.
+    assert_eq!(
+        MasterRef::parse("display/ Main "),
+        Some(MasterRef::Display(" Main ".into()))
+    );
+    show.outputs[1].name = " Main ".into();
+    assert_eq!(
+        crate::masters::find(&show, &MasterRef::Display(" Main ".into())),
+        Ok(Master::Display(second))
+    );
+}

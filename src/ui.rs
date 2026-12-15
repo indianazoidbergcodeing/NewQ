@@ -14742,7 +14742,7 @@ pub fn run_remote(cmd: Command, show: &mut Show, engine: &mut Engine, st: &mut U
             }
         }
         Command::Master { which, does } => {
-            if let Err(why) = overrides::remote(show, engine, &which, &does) {
+            if let Err(why) = overrides::remote(show, engine, st, &which, &does) {
                 engine.log(format!("Remote: {why}"));
             }
         }

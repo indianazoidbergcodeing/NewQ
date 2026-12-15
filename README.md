@@ -136,8 +136,12 @@ stays on the computer until you send it yourself.
   evening never comes back the next; where the panel is in the window is kept with the layout.
   A display's master darkens its whole picture as one (what is under a picture never shows
   through), what its stream sends and the 3D stage's screens showing it too; a sub display
-  takes its own master and that of the display it is part of. A line-up's crosses, camera
-  alignment's patterns and a display computer's card are never darkened. The sound masters
+  takes its own master and that of the display it is part of. A mapped projector's display, or
+  one showing the 3D stage, is made of other displays' pictures, already darkened by theirs:
+  the picture master counts once there, and its own master on top (its stream too). Its test
+  pattern and frame rate, a line-up's crosses, camera alignment's patterns and a display
+  computer's card are never darkened, so a projector can be lined up during a blackout. (The
+  3D stage's room itself, outside its screens, is not darkened by *All picture*.) The sound masters
   turn down each cue's own sound on its audio output (a cue on a bus by the bus's output), so
   they come before the buses' and outputs' EQ, compressors, ducking, delay and limiter, and a
   reverb or echo on a cue still rings out after a mute; LTC timecode and an audition are never
@@ -1856,12 +1860,14 @@ stays on the computer until you send it yourself.
   - *Overrides over OSC* (the masters, *Window ▸ Overrides*): `/newq/master/sound <dB>`,
     `/newq/master/picture <0 to 1>`, `/newq/master/output/<n> <dB>` and
     `/newq/master/display/<n> <0 to 1>` set a master's level, where `<n>` is the audio
-    output's or display's place in the show's list from 1, or its name (any case, `_` for a
-    space). Add `/mute` (sound) or `/black` (picture) with 1 or 0 to switch it on or off, or
+    output's or display's place in the show's list from 1, or else its name (any case, `_` for
+    a space; a place wins: a display called "2" is reached by its name only if it isn't
+    second). Add `/mute` (sound) or `/black` (picture) with 1 or 0 to switch it on or off, or
     with no argument to turn it over, and `/reset` to put it back to normal:
     `/newq/master/display/2/black 1`, `/newq/master/output/Front_fills/mute`,
     `/newq/master/sound/reset`. A level past the fader's ends is kept at them. Like every
-    move of a master it is never an edit of the show, and works in Show mode. A MIDI fader
+    move of a master it is never an edit of the show, and works in Show mode; while Test Mode
+    runs, OSC and MIDI faders move no master (the panel is greyed then too). A MIDI fader
     moves a master too: in *Settings ▸ MIDI ▸ Faders* choose the master in place of *Cue*
     (its range is then dB for sound, 0 to 1 for a picture's brightness, and its cue number is
     cleared). An older NewQ opening the show reads such a fader as one with no cue, which
